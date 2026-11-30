@@ -1,0 +1,15 @@
+name: live-photo-agent-web
+channels:
+  - defaults
+dependencies:
+  - python=3.11
+  - pip
+  - pip:
+      - -e .[dev]
+
+# ffmpeg is intentionally not installed from conda defaults because that build
+# can omit libx264. Install the system package or use conda-forge, then verify:
+#   ffmpeg -hide_banner -encoders | grep libx264
+#
+# Planner/VLM/retrieval dependencies are optional. Add only the profile needed:
+#   pip install -e .[models,retrieval,livephoto]

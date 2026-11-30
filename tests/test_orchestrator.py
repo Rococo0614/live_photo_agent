@@ -49,6 +49,11 @@ def test_execute_end_to_end(tmp_path: Path, monkeypatch) -> None:
         )
 
     monkeypatch.setattr(QwenPlanner, "_call_local_hf_planner", fake_call_local_hf_planner)
+    monkeypatch.setattr(
+        QwenPlanner,
+        "runtime_info",
+        lambda self: {"planner_backend": "test", "status": "ready"},
+    )
 
     agent = LivePhotoAgent()
     request = AgentRequest(

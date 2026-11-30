@@ -24,9 +24,15 @@ class Settings(BaseSettings):
     planner_tool_constraint_policy: str = "strict"
     local_model_dir: Path | None = None
     local_device: str = "cuda"
-    local_dtype: str = "float16"
-    local_quantization: str = "nf4"
+    local_dtype: str = "bfloat16"
+    local_quantization: str = "none"
     local_max_new_tokens: int = 768
+    enforce_shared_planner_identity: bool = True
+
+    # Retrieval embedding: never download implicitly at request time.  A local
+    # directory is required before semantic search is advertised as available.
+    embedding_model_dir: Path | None = None
+    embedding_device: str = "cpu"
 
     # VLM (视觉语言模型): 本地 VL 模型, 按需加载, 不再支持云端 endpoint
     vlm_model_dir: Path | None = None
@@ -46,6 +52,14 @@ class Settings(BaseSettings):
     workspace_dir: Path = Field(default_factory=lambda: Path.cwd())
     memory_file: Path = Field(default_factory=lambda: Path.cwd() / ".agent_memory.json")
     default_library_root: Path = Field(default_factory=lambda: Path.home() / "DCIM")
+    # Extra roots that the local web UI may scan or serve.  The default library
+    # and agent work directory are always included.  This closes the old
+    # /api/ui/media arbitrary-file read while keeping explicit local libraries
+    # configurable through LPA_WEB_ALLOWED_MEDIA_ROOTS as a JSON list.
+    web_allowed_media_roots: list[Path] = Field(default_factory=list)
+    web_session_store_file: Path = Field(
+        default_factory=lambda: Path.cwd() / ".web_sessions.json"
+    )
     album_catalog_file: Path = Field(default_factory=lambda: Path.cwd() / ".album_catalog.json")
     album_operation_log_file: Path = Field(default_factory=lambda: Path.cwd() / ".album_operations.jsonl")
     album_preprocess_index_file: Path = Field(default_factory=lambda: Path.cwd() / ".album_preprocess_index.jsonl")

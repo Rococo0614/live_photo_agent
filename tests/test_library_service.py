@@ -3,6 +3,7 @@ from pathlib import Path
 
 from live_photo_agent.config import settings
 from live_photo_agent.foundation.library import LibraryService
+from live_photo_agent.foundation.preprocess_index import OfflinePreprocessIndexer
 
 
 def _embedded_live_photo_bytes() -> bytes:
@@ -57,7 +58,7 @@ def test_scan_classifies_live_photo_and_static(tmp_path: Path, monkeypatch) -> N
     assert all(row["summary"]["media_format"] in {"livephoto", "photo"} for row in preprocess_rows)
 
 
-def test_scan_enriches_summary_with_semantic_signals(tmp_path: Path, monkeypatch) -> None:
+def test_explicit_semantic_pass_enriches_lightweight_scan(tmp_path: Path, monkeypatch) -> None:
     catalog_file = tmp_path / ".album_catalog.json"
     operation_log_file = tmp_path / ".album_operations.jsonl"
     preprocess_index_file = tmp_path / ".album_preprocess_index.jsonl"
@@ -87,9 +88,17 @@ def test_scan_enriches_summary_with_semantic_signals(tmp_path: Path, monkeypatch
     monkeypatch.setattr(VLMSemanticAnalyzer, "_call_local_vlm", lambda self, asset: _fake_payload)
 
     service = LibraryService()
+    scanned = service.scan_live_photos(library_root)
+    assert scanned[0].preprocess_summary is not None
+    assert scanned[0].preprocess_summary.semantic_signals == {}
+
+    indexer = OfflinePreprocessIndexer(service)
+    indexer.build(library_root)
+    report = indexer.enrich_semantics_pass(force=True)
     assets = service.scan_live_photos(library_root)
 
     assert len(assets) == 1
+    assert report["enriched"] == 1
     summary = assets[0].preprocess_summary
     assert summary is not None
     assert summary.content_summary == "海边日落的人物合影"
@@ -97,7 +106,7 @@ def test_scan_enriches_summary_with_semantic_signals(tmp_path: Path, monkeypatch
     assert "beach" in summary.coarse_semantics.get("scene", []) or "sunset" in summary.coarse_semantics.get("scene", [])
 
 
-def test_scan_records_livephoto_cover_frame_position(tmp_path: Path, monkeypatch) -> None:
+def test_lightweight_scan_defers_cover_frame_alignment(tmp_path: Path, monkeypatch) -> None:
     catalog_file = tmp_path / ".album_catalog.json"
     operation_log_file = tmp_path / ".album_operations.jsonl"
     preprocess_index_file = tmp_path / ".album_preprocess_index.jsonl"
@@ -112,30 +121,25 @@ def test_scan_records_livephoto_cover_frame_position(tmp_path: Path, monkeypatch
     (library_root / "highlight.mp4").write_bytes(b"mov")
 
     service = LibraryService()
+    calls: list[tuple[Path, Path]] = []
     monkeypatch.setattr(
         service.media_ops,
         "locate_cover_frame",
-        lambda video_path, image_path: {
-            "cover_frame_index": 54,
-            "cover_frame_timestamp_ms": 1800,
-            "cover_frame_position_ratio": 0.36,
-            "cover_frame_match_score": 0.97,
-        },
+        lambda video_path, image_path: calls.append((video_path, image_path)),
     )
     assets = service.scan_live_photos(library_root)
 
     summary = assets[0].preprocess_summary
     assert summary is not None
-    assert summary.editability_signals["cover_frame_timestamp_ms"] == 1800
-    assert summary.editability_signals["cover_frame_position_ratio"] == 0.36
-    assert summary.technical_signals["cover_frame_index"] == 54
+    assert calls == []
+    assert "cover_frame_timestamp_ms" not in summary.editability_signals
 
     rows = [
         json.loads(line)
         for line in preprocess_index_file.read_text(encoding="utf-8").splitlines()
         if line.strip()
     ]
-    assert rows[0]["summary"]["editability_signals"]["cover_frame_timestamp_ms"] == 1800
+    assert "cover_frame_timestamp_ms" not in rows[0]["summary"]["editability_signals"]
 
 
 def test_search_assets_uses_semantic_content(tmp_path: Path, monkeypatch) -> None:
@@ -168,6 +172,10 @@ def test_search_assets_uses_semantic_content(tmp_path: Path, monkeypatch) -> Non
     monkeypatch.setattr(VLMSemanticAnalyzer, "_call_local_vlm", lambda self, asset: _fake_payload)
 
     service = LibraryService()
+    service.scan_live_photos(library_root)
+    indexer = OfflinePreprocessIndexer(service)
+    indexer.build(library_root)
+    indexer.enrich_semantics_pass(force=True)
     assets = service.scan_live_photos(library_root)
 
     matches = service.search_assets(assets, "日落 海边")

@@ -419,12 +419,19 @@ class QwenPlanner:
             torch.cuda.ipc_collect()
 
     def runtime_info(self) -> dict[str, object]:
+        from .web_runtime.readiness import ComponentStatus, planner_readiness
+
+        readiness = planner_readiness(settings)
+        if readiness.status != ComponentStatus.READY:
+            raise RuntimeError(readiness.detail)
         info: dict[str, object] = {
             "planner_backend": "local_hf",
             "planner_model_dir": str(settings.local_model_dir) if settings.local_model_dir else None,
             "local_device": settings.local_device,
             "local_dtype": settings.local_dtype,
             "local_quantization": settings.local_quantization,
+            "status": readiness.status.value,
+            "detail": readiness.detail,
         }
         return info
 

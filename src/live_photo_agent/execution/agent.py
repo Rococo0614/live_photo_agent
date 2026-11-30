@@ -616,6 +616,15 @@ class LivePhotoAgent:
             return f"拼贴完成！视频已生成: {final_video}"
         if error_msg:
             return error_msg
+        # A later summarize_results step is more specific than the inventory
+        # count emitted by scan_library. The old order returned after seeing
+        # asset_count and hid the actual search result from the user.
+        if matched_ids:
+            return (
+                f"已完成意图 {intent} 的处理。"
+                f"当前优先素材: {matched_text}。"
+                f"下一步可基于这些 live photo 继续做封面、精选或导出。"
+            )
         if asset_count is not None:
             return f"素材库扫描完成，共 {asset_count} 张素材。"
         return (

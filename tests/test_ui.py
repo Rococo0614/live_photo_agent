@@ -18,12 +18,19 @@ def test_ui_bootstrap_and_index(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(settings, "album_operation_log_file", tmp_path / ".album_operations.jsonl")
     monkeypatch.setattr(settings, "album_preprocess_index_file", tmp_path / ".album_preprocess_index.jsonl")
     monkeypatch.setattr(settings, "workspace_dir", tmp_path)
+    monkeypatch.setattr(settings, "local_model_dir", None)
+    monkeypatch.setattr(settings, "vlm_model_dir", None)
+    monkeypatch.setattr(settings, "embedding_model_dir", None)
 
     client = TestClient(app)
 
     index_response = client.get("/")
     assert index_response.status_code == 200
     assert "Live Photo Agent Console" in index_response.text
+    # Scope guard: the first two modules remain on their existing UI paths.
+    assert 'id="compositionDropZone"' in index_response.text
+    assert '<option value="vlm">Qwen2.5-VL 本地 (通用)</option>' in index_response.text
+    assert '<option value="cv">' not in index_response.text
 
     bootstrap_response = client.get("/api/ui/bootstrap", params={"library_root": str(library_root)})
     assert bootstrap_response.status_code == 200
@@ -38,6 +45,7 @@ def test_ui_bootstrap_and_index(tmp_path: Path, monkeypatch) -> None:
 
     media_response = client.get("/api/ui/media", params={"path": str(album / "trip_01.jpg")})
     assert media_response.status_code == 200
+
 
 
 def test_planner_config_endpoints(monkeypatch) -> None:

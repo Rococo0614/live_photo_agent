@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "role": "pure_text_planner",
+  "repo_id": "Qwen/Qwen3-4B-Instruct-2507",
+  "revision": "cdbee75f17c01a7cc42f958dc650907174af0554",
+  "architecture": "Qwen3ForCausalLM",
+  "parameter_count": 4022468096,
+  "thinking_mode": "non-thinking",
+  "desktop": {
+    "format": "huggingface_bf16_safetensors",
+    "quantized": false
+  },
+  "mobile": {
+    "format": "qnn_genie_w4a16",
+    "quantized": true,
+    "directory": "models/qwen"
+  },
+  "forbidden_substitutes": [
+    "Qwen/Qwen3-4B-Thinking-2507",
+    "qualcomm/Qwen3-4B"
+  ]
+}

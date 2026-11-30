@@ -1070,7 +1070,7 @@
         <div id="albumList" class="album-list"></div>
 
         <details class="config-panel">
-          <summary class="section-title" style="margin: 0; cursor: pointer;">大脑配置 (本地 NF4)</summary>
+          <summary class="section-title" style="margin: 0; cursor: pointer;">大脑配置（共享 Planner）</summary>
           <div class="field" style="margin: 0;">
             <label for="plannerLocalModelDirInput">Local Model Dir</label>
             <input id="plannerLocalModelDirInput" placeholder="/path/to/local/model">
@@ -1273,10 +1273,15 @@
 
     <section class="workspace" id="viewChat" style="display: none;">
       <div class="panel" style="grid-column: 1 / -1;">
-        <h2 class="section-title">智能拼贴 — 一句话找素材 + 模板匹配</h2>
+        <h2 class="section-title">纯文字交互 — 与手机端共享 Planner 协议</h2>
         <div class="micro" style="margin-bottom: 16px;">
-          输入一句话描述你想要的拼贴，系统会搜索素材库、匹配模板、打分排序，最后给出合成结果。
+          桌面端使用 Qwen3-4B-Instruct-2507 原始权重，手机端使用同一权重的 W4A16 QNN 量化版本。手机专用 SDK 工具在网页端先以 null stub 验证路由，不生成伪媒体。
         </div>
+        <div id="chatRuntimeStatus" class="micro" style="margin-bottom: 10px;">正在读取文字交互配置…</div>
+        <details style="margin-bottom: 14px;">
+          <summary class="micro" style="cursor: pointer;">手机 SDK 占位工具</summary>
+          <div id="chatStubCatalog" class="chip-list" style="margin-top: 8px;"></div>
+        </details>
         <div class="chat-container">
           <div class="chat-messages" id="chatMessages">
             <div class="chat-message assistant">你好！告诉我你想要什么拼贴，比如"给我的猫拼一个三拼"或"挑四张去海边玩的照片帮我拼一下"。</div>
@@ -1391,7 +1396,9 @@
       activeLayoutId: '',
       keepAspectResize: false,
       conversationHistory: [],
-      sessionId: 'sess_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8),
+      sessionId: '',
+      sessionRevision: 0,
+      sessionLibraryRoot: '',
     };
 
     const GRID_LAYOUT = { cols: 120, rows: 160 };
@@ -1487,6 +1494,8 @@
       chatMessages: document.getElementById('chatMessages'),
       chatInput: document.getElementById('chatInput'),
       chatSendBtn: document.getElementById('chatSendBtn'),
+      chatRuntimeStatus: document.getElementById('chatRuntimeStatus'),
+      chatStubCatalog: document.getElementById('chatStubCatalog'),
       parseFileInput: document.getElementById('parseFileInput'),
       parseUploadArea: document.getElementById('parseUploadArea'),
       parseUploadPreview: document.getElementById('parseUploadPreview'),
@@ -2973,6 +2982,20 @@
       await fetchPlannerConfig();
     }
 
+    async function ensureWebSession(libraryRoot) {
+      if (state.sessionId && (libraryRoot == null || state.sessionLibraryRoot === libraryRoot)) return;
+      const response = await fetch('/api/v2/sessions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ library_root: libraryRoot }),
+      });
+      if (!response.ok) throw new Error(`session create failed: ${response.status}`);
+      const session = await response.json();
+      state.sessionId = session.session_id;
+      state.sessionRevision = session.revision;
+      state.sessionLibraryRoot = session.library_root;
+    }
+
     async function runGeneration(retryOptions = {}) {
       const preset = CANVAS_PRESETS[state.canvasPreset] ?? CANVAS_PRESETS.xhs;
       const payload = {
@@ -3235,6 +3258,7 @@
       } else if (view === 'chat') {
         els.viewChat.style.display = '';
         els.viewChatBtn.classList.add('active');
+        loadTextRuntimeStatus();
         console.log('[switchView] viewChat display:', els.viewChat.style.display);
       } else {
         els.viewGenerate.style.display = '';
@@ -3270,6 +3294,28 @@
       if (el) el.remove();
     }
 
+    async function loadTextRuntimeStatus() {
+      try {
+        const [modelResponse, toolsResponse, readinessResponse] = await Promise.all([
+          fetch('/api/v2/chat/model'),
+          fetch('/api/v2/chat/mobile-tool-stubs'),
+          fetch('/api/readiness'),
+        ]);
+        if (!modelResponse.ok || !toolsResponse.ok || !readinessResponse.ok) throw new Error('文字交互配置读取失败');
+        const model = await modelResponse.json();
+        const catalog = await toolsResponse.json();
+        const readiness = await readinessResponse.json();
+        const plannerReady = readiness.capabilities?.agent_chat === true;
+        els.chatSendBtn.disabled = !plannerReady;
+        els.chatRuntimeStatus.textContent = `${model.repo_id}@${model.revision.slice(0, 12)} · 桌面 ${model.desktop_format} · 手机 ${model.mobile_format} · 权重${model.downloaded ? '已下载' : '未下载'} · Planner ${plannerReady ? '可用' : readiness.components?.planner?.detail ?? '不可用'}`;
+        els.chatStubCatalog.innerHTML = (catalog.tools ?? []).map((tool) =>
+          `<span class="chip" title="${escapeHtml(tool.sdk_backend)} · null stub">${escapeHtml(tool.tool_id)}</span>`
+        ).join('');
+      } catch (error) {
+        els.chatRuntimeStatus.textContent = String(error);
+      }
+    }
+
     async function sendChatQuery() {
       const query = els.chatInput.value.trim();
       if (!query) return;
@@ -3284,6 +3330,7 @@
       addChatLoading();
 
       try {
+        await ensureWebSession(null);
         // 走 brain planner: /agent/execute 做意图识别 + 任务规划 + 工具执行
         const payload = {
           user_id: 'web-chat',

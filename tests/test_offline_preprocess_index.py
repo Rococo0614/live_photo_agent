@@ -63,6 +63,9 @@ def test_offline_preprocess_indexer_build_and_incremental_reuse(tmp_path: Path, 
     assert second_report.rebuilt_assets == 0
     assert second_report.reused_assets == 2
 
+    semantic_report = indexer.enrich_semantics_pass(force=True)
+    assert semantic_report["enriched"] == 2
+
     rows = _read_rows(settings.album_preprocess_index_file)
     assert len(rows) == 2
     assert all(row["summary"]["source"] in {"offline_indexer", "offline_indexer_reuse"} for row in rows)

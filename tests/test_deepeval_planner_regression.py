@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+pytest.importorskip("deepeval", reason="install the eval extra to run DeepEval regressions")
 from deepeval import assert_test
 from deepeval.metrics import BaseMetric
 from deepeval.test_case import LLMTestCase, ToolCall as DeepEvalToolCall

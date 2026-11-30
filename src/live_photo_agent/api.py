@@ -16,6 +16,9 @@ from .foundation.memory import MemoryService
 from .models import AgentRequest, AgentResponse
 from .orchestrator import LivePhotoAgent
 from .ui import build_ui_bootstrap, load_index_html
+from .web_runtime.paths import PathOutsideAllowedRoots, require_allowed_path, resolve_library_root
+from .web_runtime.readiness import ComponentStatus, planner_readiness, probe_readiness, vlm_readiness
+from .web_runtime.router import router as web_runtime_router
 
 # ---------------------------------------------------------------------------
 # LangSmith tracing — auto-enabled when LANGCHAIN_TRACING_V2=true is set
@@ -31,6 +34,7 @@ if os.environ.get("LANGCHAIN_TRACING_V2", "").lower() == "true":
 
 
 app = FastAPI(title=settings.app_name)
+app.include_router(web_runtime_router)
 agent = LivePhotoAgent()
 
 
@@ -59,15 +63,8 @@ def _normalize_optional(value: str | None) -> str | None:
 
 
 def _planner_snapshot() -> dict[str, object]:
-    runtime_info: dict[str, object]
-    try:
-        runtime_info = agent.planner.runtime_info()
-    except RuntimeError as exc:
-        runtime_info = {
-            "planner_backend": "local_hf",
-            "status": "unconfigured",
-            "error": str(exc),
-        }
+    readiness = planner_readiness(settings)
+    runtime_info = readiness.model_dump(mode="json")
 
     return {
         "planner_backend": "local_hf",
@@ -82,7 +79,17 @@ def _planner_snapshot() -> dict[str, object]:
 
 @app.get("/health")
 def health() -> dict[str, str]:
+    """Process liveness only. Use /api/readiness for component availability."""
     return {"status": "ok"}
+
+
+@app.get("/api/readiness")
+def readiness(library_root: str | None = None) -> dict[str, object]:
+    try:
+        root = resolve_library_root(library_root, settings)
+    except PathOutsideAllowedRoots as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    return probe_readiness(settings, library_root=root).model_dump(mode="json")
 
 
 @app.get("/api/dialog-state")
@@ -299,6 +306,7 @@ def recent_runs(limit: int = 20) -> dict[str, object]:
 class AlbumSyncRequest(BaseModel):
     library_root: str
     force: bool = False
+    enrich_semantics: bool = True
 
 
 @app.post("/api/album/sync")
@@ -312,15 +320,23 @@ def album_sync(request: AlbumSyncRequest) -> dict[str, object]:
     are reused as-is.  Everything else is re-enriched.
     Set ``force=true`` to unconditionally rebuild every row.
     """
-    library_root = Path(request.library_root).expanduser().resolve()
+    try:
+        library_root = require_allowed_path(request.library_root, settings)
+    except PathOutsideAllowedRoots as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
     if not library_root.exists() or not library_root.is_dir():
         raise HTTPException(status_code=400, detail=f"library_root not found: {library_root}")
+    semantic_readiness = vlm_readiness(settings) if request.enrich_semantics else None
+    if semantic_readiness is not None and semantic_readiness.status != ComponentStatus.READY:
+        raise HTTPException(status_code=503, detail=semantic_readiness.detail)
     indexer = OfflinePreprocessIndexer(library_service=LibraryService())
     # Step 1: Scan + quality signals (fast)
     report = indexer.build(library_root=library_root, force_rebuild=request.force)
-    # Step 2: VLM enrichment (slow, prints progress)
-    indexer.enrich_semantics_pass(force=request.force)
-    return report.to_dict()
+    # Step 2 is optional. A missing VLM must not turn the deterministic scan
+    # into an implicit model error or a fake successful semantic index.
+    if request.enrich_semantics:
+        indexer.enrich_semantics_pass(force=request.force)
+    return {**report.to_dict(), "semantic_enrichment_requested": request.enrich_semantics}
 
 
 # ---------------------------------------------------------------------------

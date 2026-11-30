@@ -60,6 +60,7 @@ Desktop.ini
 .album_preprocess_index.jsonl
 .asset_feature_index.json
 .graph_runs.jsonl
+.web_sessions.json
 .live_photo_motion_cache/
 .agent_work/
 .custom_templates.json

@@ -43,34 +43,57 @@ ffmpeg -encoders | grep libx264   # 无输出则需先安装
 ```
 
 ```bash
-# Option A1: conda GPU profile (NVIDIA, CUDA 12.8 wheel)
-conda env create -f environment.gpu.yml
-conda activate live-photo-agent
+# Option A: reproducible web base (no model required)
+conda env create -f environment.web.yml
+conda activate live-photo-agent-web
 
-# Option A2: conda CPU profile (无显卡机器 / 本地 CPU 推理)
-conda env create -f environment.cpu.yml
-conda activate live-photo-agent-cpu
-
-# Option B: venv
+# Option B: venv (Python 3.11+)
 python -m venv .venv
 source .venv/bin/activate
 pip install -e .[dev]
-# local_hf planner backend requires (GPU, CUDA 12.8):
-pip install --extra-index-url https://download.pytorch.org/whl/cu128 'torch==2.9.1+cu128' 'torchvision==0.24.1+cu128'
-# ...or CPU-only:
-pip install --extra-index-url https://download.pytorch.org/whl/cpu 'torch==2.9.1+cpu' 'torchvision==0.24.1+cpu'
-pip install 'transformers==4.57.6' 'accelerate>=1.0,<2.0'
-# live photo pack mode requires:
-pip install 'pyexiv2>=2.15,<3.0'
 
 uvicorn live_photo_agent.api:app --reload
 ```
 
+默认无需模型即可启动，运行在 `deterministic` 模式。组件状态可查看：
+
+```bash
+curl http://127.0.0.1:8000/api/readiness
+```
+
+只有配置本地目录并安装对应 extra 后，Planner、VLM、BGE 才会被标记为可用：
+
+```bash
+pip install -e .[models,retrieval,livephoto]
+```
+
+### 与手机端一致的文字 Planner
+
+第三个“纯文字交互”模块固定使用：
+
+```text
+Qwen/Qwen3-4B-Instruct-2507
+revision cdbee75f17c01a7cc42f958dc650907174af0554
+```
+
+电脑端加载官方 Hugging Face safetensors，手机端加载同一权重派生的 W4A16 QNN/Genie 包。
+不要用本机已有的 `Qwen3-4B-Thinking-2507` 替代，它不是当前手机生产模型。
+
+下载命令：
+
+```bash
+pip install -e .[download]
+python scripts/download_planner_model.py --output-root /mnt/ssd/lpa-models
+```
+
+网页端暂不实现的 vivo SDK 工具通过 `/api/v2/chat/mobile-tool-stubs` 暴露同名 null stub。
+stub 只证明模型路由和host绑定到达正确工具；返回 `artifact=null`、`implemented=false`、
+`publish_eligible=false`，不得当作媒体执行成功。
+
 ### 2) 环境说明
 
-- `environment.gpu.yml`（env 名 `live-photo-agent`）: 本地 GPU 推理，CUDA 12.8 wheel。
-- `environment.cpu.yml`（env 名 `live-photo-agent-cpu`）: 无显卡机器，CPU 推理。
-- 两个 profile 都固定了 `torch`/`torchvision` 兼容组合。
+- `environment.web.yml` 只恢复网页基础环境，不会安装或下载任何模型。
+- Planner/VLM/BGE 是独立可选组件；缺少任一组件只禁用对应能力。
 - **CUDA 版本下限**：`torch` 必须是 **cu128 及以上**。Blackwell 显卡（RTX 50xx）算力为 `sm_120`，
   任何 cu121 wheel 都不含该架构，跑 CUDA kernel 会直接报
   `no kernel image is available for execution on the device`。
@@ -78,7 +101,7 @@ uvicorn live_photo_agent.api:app --reload
 - `ffmpeg` 不从 conda `defaults` 安装：该 channel 的构建剥离了 GPL 组件、不含 `libx264`，
   会导致 L0 的 trim/concat/export 失败。请用系统 ffmpeg 或 conda-forge 版本。
 - IQA 评测依赖（`pip install -e .[iqa]`）与新版 `torch` 可能冲突，需要时再单独安装。
-- For GPU profile, ensure `nvidia-smi` works before running local_hf backend.
+- GPU 模型环境需按本机 CUDA/驱动单独选择 PyTorch wheel；不要由基础环境文件猜测。
 
 当前分割相关说明：`media_ops.segment_subject` 使用 `cv2.grabCut`，
 `extract_subject_matte_frames` 使用 MOG2/KNN 背景减除，**均为 CPU 实现**。
@@ -227,15 +250,17 @@ Notes:
 
 ## Local planner and VLM
 
-当前运行时只保留本地 Hugging Face 模型路径。Planner 和内容总结 VLM 分别按需加载，均支持 NF4 量化；模型路径和设备配置建议放在本地 `.env` 中，仓库只提交 `.env.example`。
+当前运行时只保留本地 Hugging Face 模型路径。纯文字 Planner 在桌面端默认使用原始 BF16
+权重；手机端才使用 W4A16 QNN 量化。VLM 的量化策略独立配置。模型路径和设备配置建议放在
+本地 `.env` 中，仓库只提交 `.env.example`。
 
 Local HF example:
 
 ```bash
-export LPA_PLANNER_BACKEND=local_hf
-export LPA_LOCAL_MODEL_DIR='/home/vivo/live_photo_agent/models/qwen/Qwen--Qwen3-4B-Instruct-2507/snapshots/cdbee75f17c01a7cc42f958dc650907174af0554'
-export LPA_LOCAL_DEVICE=cpu
-export LPA_LOCAL_DTYPE=float32
+export LPA_LOCAL_MODEL_DIR='/mnt/ssd/lpa-models/Qwen3-4B-Instruct-2507/cdbee75f17c01a7cc42f958dc650907174af0554'
+export LPA_LOCAL_DEVICE=cuda
+export LPA_LOCAL_DTYPE=bfloat16
+export LPA_LOCAL_QUANTIZATION=none
 ```
 
 ## IQA 质量评估（开源默认可用）
@@ -271,68 +296,16 @@ print('clipiqa ready')
 PY
 ```
 
-### Backend switch scripts
+### 本地 Planner 身份检查
 
-You can also switch backend with scripts:
-
-```bash
-# endpoint backend (use source so env vars persist)
-source scripts/use_endpoint_backend.sh \
-  https://your-endpoint.example.com/v1/chat/completions \
-  YOUR_API_KEY \
-  Qwen/Qwen3-4B-Instruct-2507 \
-  YOUR_WORKSPACE_ID
-
-# local_hf backend
-source scripts/use_local_backend.sh \
-  /home/vivo/live_photo_agent/models/qwen/Qwen--Qwen3-4B-Instruct-2507/snapshots/cdbee75f17c01a7cc42f958dc650907174af0554 \
-  cpu \
-  float32 \
-  Qwen/Qwen3-4B-Instruct-2507
-```
-
-### One-command endpoint vs local eval compare
+当前代码不再支持云端 Planner endpoint。启动后用以下接口检查模型身份和可用状态：
 
 ```bash
-scripts/run_eval_compare.sh \
-  --endpoint-url https://your-endpoint.example.com/v1/chat/completions \
-  --endpoint-api-key YOUR_API_KEY \
-  --workspace-id YOUR_WORKSPACE_ID \
-  --local-model-dir /home/vivo/live_photo_agent/models/qwen/Qwen--Qwen3-4B-Instruct-2507/snapshots/cdbee75f17c01a7cc42f958dc650907174af0554 \
-  --max-cases 100
+curl http://127.0.0.1:8000/api/v2/chat/model
+curl http://127.0.0.1:8000/api/readiness
 ```
 
-Generated outputs (default under `tests/evals`):
-
-- `report_endpoint.json`
-- `report_local.json`
-- `compare_summary.json`
-
-### Endpoint auth health check (no curl required)
-
-If your terminal reports command-not-found errors (for example `127` with `curl`), use this script based on Python stdlib:
-
-```bash
-scripts/check_endpoint_auth.sh
-```
-
-It reads by default from:
-
-- `LPA_QWEN_ENDPOINT`
-- `LPA_QWEN_AUTH_TOKEN` (fallback `DASHSCOPE_API_KEY`)
-- `LPA_QWEN_MODEL`
-
-You can also override explicitly:
-
-```bash
-scripts/check_endpoint_auth.sh \
-  --endpoint-url https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions \
-  --api-key "$DASHSCOPE_API_KEY" \
-  --workspace-id "$LPA_QWEN_WORKSPACE_ID" \
-  --model qwen3-omni-flash
-```
-
-For international DashScope accounts, use your region-specific endpoint and pass workspace id when required.
+只有 repo、revision、文件完整性和本地运行依赖全部满足时，纯文字模块才会启用 Planner。
 
 ## 开源发布建议
 
