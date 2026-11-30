@@ -16,3 +16,4 @@ def isolate_runtime_state(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(settings, "semantic_asset_index_file", tmp_path / "semantic_asset_index.json")
     monkeypatch.setattr(settings, "graph_run_log_file", tmp_path / "graph_runs.jsonl")
     monkeypatch.setattr(settings, "web_session_store_file", tmp_path / "web_sessions.json")
+    monkeypatch.setattr(settings, "web_artifact_store_file", tmp_path / "web_artifacts.json")

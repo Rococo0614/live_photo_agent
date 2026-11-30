@@ -216,3 +216,5 @@ class AgentResponse(BaseModel):
     review: str
     pipeline_trace: list[PipelineTrace] = Field(default_factory=list)
     foundation_state: FoundationState | None = None
+    # Browser-safe descriptors only. Local filesystem paths remain server-owned.
+    web_artifacts: list[dict[str, object]] = Field(default_factory=list)

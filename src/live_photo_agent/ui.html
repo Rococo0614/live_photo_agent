@@ -877,6 +877,33 @@
       line-height: 1.6;
       word-break: break-word;
     }
+    .artifact-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 12px;
+      margin-top: 8px;
+    }
+    .artifact-card {
+      overflow: hidden;
+      border: 1px solid rgba(125, 211, 252, 0.22);
+      border-radius: 14px;
+      background: rgba(5, 12, 24, 0.72);
+    }
+    .artifact-cover {
+      display: block;
+      width: 100%;
+      aspect-ratio: 4 / 3;
+      object-fit: cover;
+      background: #020617;
+    }
+    .artifact-meta { padding: 10px 12px 12px; }
+    .artifact-link {
+      display: inline-block;
+      margin-top: 8px;
+      color: var(--accent);
+      font-weight: 700;
+      text-decoration: none;
+    }
 
     .controls { display: flex; gap: 10px; flex-wrap: wrap; }
     .controls button { flex: 1 1 140px; }
@@ -2807,9 +2834,23 @@
         Number.isFinite(timings.memory_suggest_duration_ms) ? `记忆检索 ${timings.memory_suggest_duration_ms}ms` : '',
         Number.isFinite(timings.graph_run_duration_ms) ? `图执行 ${timings.graph_run_duration_ms}ms` : '',
       ].filter(Boolean).join(' · ');
+      const artifactCards = (response.web_artifacts ?? []).map((artifact) => `
+        <article class="artifact-card">
+          <img class="artifact-cover" src="${escapeHtml(artifact.cover_url ?? '')}" alt="${escapeHtml(artifact.title ?? '生成结果')}封面" loading="lazy">
+          <div class="artifact-meta">
+            <div class="summary-body"><strong>${escapeHtml(artifact.title ?? '生成结果')}</strong></div>
+            <div class="micro">${escapeHtml(artifact.download_format ?? '')}</div>
+            <a class="artifact-link" href="${escapeHtml(artifact.viewer_url ?? '#')}" target="_blank" rel="noopener">打开 Live 预览与播放器 ↗</a>
+          </div>
+        </article>
+      `).join('');
+      const artifactSection = artifactCards
+        ? `<div class="summary-section"><div class="summary-title">生成媒体</div><div class="artifact-grid">${artifactCards}</div></div>`
+        : '';
       els.planPreview.innerHTML = `<div>${escapeHtml(response.plan?.intent ?? '未能识别整体需求')}</div><div class="tool-summary">${tools.length ? `将使用：${tools.map(escapeHtml).join('、')}` : '暂无工具安排'}</div>`;
 
       els.resultPreview.innerHTML = [
+        artifactSection,
         `<div class="summary-section"><div class="summary-title">输出结果</div><div class="summary-body">${escapeHtml(response.final_response ?? '-')}</div></div>`,
         `<div class="summary-section"><div class="summary-title">工具输出</div><div class="summary-body">${escapeHtml((response.tool_results ?? []).map((item) => `${item.tool}: ${item.success ? 'ok' : 'fail'}`).join(' · ') || '无')}</div></div>`,
         `<div class="summary-section"><div class="summary-title">阶段耗时</div><div class="summary-body">${escapeHtml(timingSummary || '无')}</div></div>`,

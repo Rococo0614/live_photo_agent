@@ -64,6 +64,9 @@ class Settings(BaseSettings):
     web_session_store_file: Path = Field(
         default_factory=lambda: Path.cwd() / ".web_sessions.json"
     )
+    web_artifact_store_file: Path = Field(
+        default_factory=lambda: Path.cwd() / ".web_artifacts.json"
+    )
     album_catalog_file: Path = Field(default_factory=lambda: Path.cwd() / ".album_catalog.json")
     album_operation_log_file: Path = Field(default_factory=lambda: Path.cwd() / ".album_operations.jsonl")
     album_preprocess_index_file: Path = Field(default_factory=lambda: Path.cwd() / ".album_preprocess_index.jsonl")

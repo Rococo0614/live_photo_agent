@@ -19,6 +19,11 @@ from .ui import build_ui_bootstrap, load_index_html
 from .web_runtime.paths import PathOutsideAllowedRoots, require_allowed_path, resolve_library_root
 from .web_runtime.readiness import ComponentStatus, planner_readiness, probe_readiness, vlm_readiness
 from .web_runtime.router import router as web_runtime_router
+from .web_runtime.artifacts import (
+    WebArtifactStore,
+    artifact_viewer_html,
+    collect_agent_artifacts,
+)
 
 # ---------------------------------------------------------------------------
 # LangSmith tracing — auto-enabled when LANGCHAIN_TRACING_V2=true is set
@@ -36,6 +41,18 @@ if os.environ.get("LANGCHAIN_TRACING_V2", "").lower() == "true":
 app = FastAPI(title=settings.app_name)
 app.include_router(web_runtime_router)
 agent = LivePhotoAgent()
+_WEB_ARTIFACT_STORE: tuple[tuple[Path, Path], WebArtifactStore] | None = None
+
+
+def web_artifact_store() -> WebArtifactStore:
+    global _WEB_ARTIFACT_STORE
+    key = (
+        settings.web_artifact_store_file.expanduser().resolve(),
+        settings.agent_work_dir.expanduser().resolve(),
+    )
+    if _WEB_ARTIFACT_STORE is None or _WEB_ARTIFACT_STORE[0] != key:
+        _WEB_ARTIFACT_STORE = (key, WebArtifactStore(settings))
+    return _WEB_ARTIFACT_STORE[1]
 
 
 class PlannerConfigUpdate(BaseModel):
@@ -252,6 +269,61 @@ def ui_media(path: str) -> FileResponse:
     return FileResponse(resolved)
 
 
+@app.get("/api/v2/artifacts/{artifact_id}")
+def get_web_artifact(artifact_id: str) -> dict[str, object]:
+    try:
+        return web_artifact_store().get(artifact_id).public_descriptor()
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="artifact not found") from exc
+    except (FileNotFoundError, ValueError) as exc:
+        raise HTTPException(status_code=410, detail=str(exc)) from exc
+
+
+@app.get("/api/v2/artifacts/{artifact_id}/cover")
+def get_web_artifact_cover(artifact_id: str) -> FileResponse:
+    try:
+        path = web_artifact_store().media_path(artifact_id, "cover")
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="artifact cover not found") from exc
+    except (FileNotFoundError, ValueError) as exc:
+        raise HTTPException(status_code=410, detail=str(exc)) from exc
+    return FileResponse(path, media_type="image/jpeg")
+
+
+@app.get("/api/v2/artifacts/{artifact_id}/motion")
+def get_web_artifact_motion(artifact_id: str) -> FileResponse:
+    try:
+        path = web_artifact_store().media_path(artifact_id, "motion")
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="artifact motion track not found") from exc
+    except (FileNotFoundError, ValueError) as exc:
+        raise HTTPException(status_code=410, detail=str(exc)) from exc
+    return FileResponse(path, media_type="video/mp4")
+
+
+@app.get("/api/v2/artifacts/{artifact_id}/download")
+def download_web_artifact(artifact_id: str) -> FileResponse:
+    try:
+        path = web_artifact_store().media_path(artifact_id, "download")
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="artifact download not found") from exc
+    except (FileNotFoundError, ValueError) as exc:
+        raise HTTPException(status_code=410, detail=str(exc)) from exc
+    media_type = "image/jpeg" if path.suffix.lower() in {".jpg", ".jpeg"} else "video/mp4"
+    return FileResponse(path, media_type=media_type, filename=path.name)
+
+
+@app.get("/artifacts/{artifact_id}", response_class=HTMLResponse)
+def view_web_artifact(artifact_id: str) -> HTMLResponse:
+    try:
+        record = web_artifact_store().get(artifact_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="artifact not found") from exc
+    except (FileNotFoundError, ValueError) as exc:
+        raise HTTPException(status_code=410, detail=str(exc)) from exc
+    return HTMLResponse(artifact_viewer_html(record))
+
+
 @app.post("/agent/execute", response_model=AgentResponse)
 def execute_agent(request: AgentRequest) -> AgentResponse:
     # Convert str paths to Path objects for handler
@@ -262,7 +334,13 @@ def execute_agent(request: AgentRequest) -> AgentResponse:
     ds = agent._dialog_state_for(request)
     print(f"  [API] session={getattr(request, 'session_id', '') or request.user_id} "
           f"text={request.text!r} dst_turns={ds.turn_count} dst_assets={len(ds.last_asset_ids)}")
-    return agent.execute(request)
+    response = agent.execute(request)
+    try:
+        response.web_artifacts = collect_agent_artifacts(response, web_artifact_store())
+    except Exception as exc:  # artifact preview is best-effort; generation remains authoritative
+        print(f"  [web-artifact] registration failed: {exc}")
+        response.web_artifacts = []
+    return response
 
 
 # ---------------------------------------------------------------------------

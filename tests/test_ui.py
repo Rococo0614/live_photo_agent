@@ -27,6 +27,7 @@ def test_ui_bootstrap_and_index(tmp_path: Path, monkeypatch) -> None:
     index_response = client.get("/")
     assert index_response.status_code == 200
     assert "Live Photo Agent Console" in index_response.text
+    assert "打开 Live 预览与播放器" in index_response.text
     # Scope guard: the first two modules remain on their existing UI paths.
     assert 'id="compositionDropZone"' in index_response.text
     assert '<option value="vlm">Qwen2.5-VL 本地 (通用)</option>' in index_response.text

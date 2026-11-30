@@ -15,6 +15,7 @@ Miniconda installation untouched.
 | Hugging Face models/cache | `/mnt/ssd/lpa-models` |
 | temporary files | `/mnt/ssd/lpa-tmp` |
 | agent state/index/logs | `/mnt/ssd/lpa-web-v2-state` |
+| generated artifact registry | `/mnt/ssd/lpa-web-v2-state/production_web_artifacts.json` |
 | 4K Live Photo fixtures | `/mnt/ssd/lpa-web-v2-data/live_photo` |
 | worktree convenience link | `.venv -> /mnt/ssd/lpa-web-runtime/env` |
 

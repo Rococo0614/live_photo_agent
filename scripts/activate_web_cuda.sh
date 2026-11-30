@@ -65,6 +65,7 @@ export LPA_ALBUM_PREPROCESS_INDEX_FILE="$LPA_STATE_ROOT/indexes/production_livep
 export LPA_SEMANTIC_ASSET_INDEX_FILE="$LPA_STATE_ROOT/indexes/production_semantic_assets.json"
 export LPA_GRAPH_RUN_LOG_FILE="$LPA_STATE_ROOT/logs/production_graph_runs.jsonl"
 export LPA_WEB_SESSION_STORE_FILE="$LPA_STATE_ROOT/production_web_sessions.json"
+export LPA_WEB_ARTIFACT_STORE_FILE="$LPA_STATE_ROOT/production_web_artifacts.json"
 export LPA_DEFAULT_LIBRARY_ROOT="$LPA_SSD_ROOT/lpa-web-v2-data/live_photo"
 export LPA_WEB_ALLOWED_MEDIA_ROOTS="[\"$LPA_SSD_ROOT/lpa-web-v2-data/live_photo\"]"
 
