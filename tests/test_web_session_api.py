@@ -16,6 +16,9 @@ def configure_library(tmp_path: Path, monkeypatch) -> Path:
     monkeypatch.setattr(settings, "album_catalog_file", tmp_path / "catalog.json")
     monkeypatch.setattr(settings, "album_operation_log_file", tmp_path / "operations.jsonl")
     monkeypatch.setattr(settings, "album_preprocess_index_file", tmp_path / "index.jsonl")
+    monkeypatch.setattr(settings, "local_model_dir", None)
+    monkeypatch.setattr(settings, "vlm_model_dir", None)
+    monkeypatch.setattr(settings, "embedding_model_dir", None)
     return root
 
 

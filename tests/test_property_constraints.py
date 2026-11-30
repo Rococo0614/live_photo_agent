@@ -12,6 +12,7 @@ import pytest
 from hypothesis import HealthCheck, given, settings, strategies as st
 
 from live_photo_agent.capability.contracts import CapabilityLayer
+from live_photo_agent.config import settings as app_settings
 from live_photo_agent.execution.langgraph_runner import PlannerGraphRunner
 from live_photo_agent.models import (
     AgentRequest,
@@ -177,8 +178,10 @@ class TestNormalizeInvariants:
         for call in normalized.tool_calls:
             if call.tool in L2_TOOLS or call.tool == ToolName.ASSET_SUMMARIZE:
                 output_dir = str(call.arguments.get("output_dir", ""))
-                assert ".agent_work" in output_dir, (
-                    f"output_dir={output_dir} not under .agent_work"
+                resolved = Path(output_dir).resolve()
+                expected_root = app_settings.agent_work_dir.resolve()
+                assert resolved == expected_root or resolved.is_relative_to(expected_root), (
+                    f"output_dir={output_dir} not under configured agent_work_dir={expected_root}"
                 )
 
     @given(plan=plan_strategy())
