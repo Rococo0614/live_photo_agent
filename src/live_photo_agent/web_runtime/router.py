@@ -23,6 +23,7 @@ from .sessions import (
     WebSessionState,
     WebSessionStore,
 )
+from .text_interaction import TextInteractionResult, TextInteractionService, TextSessionMedia
 
 
 router = APIRouter(prefix="/api/v2", tags=["web-runtime-v2"])
@@ -53,7 +54,14 @@ class MobileSdkStubInvokeRequest(BaseModel):
     expected_revision: int | None = None
 
 
+class TextTurnRequest(BaseModel):
+    session_id: str
+    text: str
+    expected_revision: int | None = None
+
+
 _STORE: tuple[Path, WebSessionStore] | None = None
+_TEXT_SERVICE: TextInteractionService | None = None
 
 
 def session_store() -> WebSessionStore:
@@ -62,6 +70,13 @@ def session_store() -> WebSessionStore:
     if _STORE is None or _STORE[0] != path:
         _STORE = (path, WebSessionStore(path))
     return _STORE[1]
+
+
+def text_interaction_service() -> TextInteractionService:
+    global _TEXT_SERVICE
+    if _TEXT_SERVICE is None:
+        _TEXT_SERVICE = TextInteractionService()
+    return _TEXT_SERVICE
 
 
 @router.post("/sessions", response_model=WebSessionState)
@@ -163,7 +178,7 @@ def get_shared_chat_model() -> dict[str, object]:
 def list_mobile_sdk_tool_stubs() -> dict[str, object]:
     return {
         "execution_mode": "null_stub",
-        "planner_dispatch_connected": False,
+        "planner_dispatch_connected": True,
         "artifact_contract": None,
         "tools": [spec.model_dump(mode="json") for spec in MOBILE_SDK_TOOL_STUBS],
         "model_tools": [model_tool_schema(spec) for spec in MOBILE_SDK_TOOL_STUBS],
@@ -196,3 +211,63 @@ def invoke_mobile_sdk_tool_stub(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except InvalidSessionState as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/chat/turn")
+def execute_text_turn(request: TextTurnRequest) -> dict[str, object]:
+    store = session_store()
+    try:
+        session = store.get(request.session_id)
+        if request.expected_revision is not None and session.revision != request.expected_revision:
+            raise SessionRevisionConflict(
+                f"session revision is {session.revision}, expected {request.expected_revision}"
+            )
+        media = _session_media(session)
+        result = text_interaction_service().execute(request.text.strip(), session, media)
+        event = {
+            "kind": "text_interaction_turn",
+            "query": request.text.strip(),
+            "status": result.status,
+            "route": result.route.model_dump(mode="json"),
+            "candidate_tool_ids": result.candidate_tool_ids,
+            "tool_call": result.tool_call.model_dump(mode="json") if result.tool_call else None,
+            "stub_result": (
+                result.stub_result.model_dump(mode="json") if result.stub_result else None
+            ),
+        }
+        updated = store.record_tool_event(
+            request.session_id,
+            event,
+            expected_revision=request.expected_revision,
+        )
+        return {
+            "result": result.model_dump(mode="json"),
+            "session_revision": updated.revision,
+        }
+    except SessionNotFound as exc:
+        raise HTTPException(status_code=404, detail="session not found") from exc
+    except SessionRevisionConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except InvalidSessionState as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except Exception as exc:  # model/runtime availability boundary
+        raise HTTPException(status_code=503, detail=f"text planner unavailable: {exc}") from exc
+
+
+def _session_media(session: WebSessionState) -> TextSessionMedia:
+    target_ids = session.selected_asset_ids or session.source_asset_ids
+    if not target_ids:
+        return TextSessionMedia(media_kind="NONE", asset_count=0)
+    root = require_allowed_path(session.library_root, settings)
+    records = {asset.asset_id: asset for asset in LibraryService().scan_live_photos(root)}
+    selected = [records[asset_id] for asset_id in target_ids if asset_id in records]
+    if len(selected) != len(target_ids):
+        raise InvalidSessionState("session assets are stale or missing from the library")
+    kinds = {str(asset.metadata.get("media_type", "image")).upper() for asset in selected}
+    normalized = {"LIVE_PHOTO" if value == "LIVE_PHOTO" else "IMAGE" for value in kinds}
+    media_kind = next(iter(normalized)) if len(normalized) == 1 else "MIXED"
+    return TextSessionMedia(media_kind=media_kind, asset_count=len(selected))

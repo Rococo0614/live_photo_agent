@@ -1282,12 +1282,17 @@
           <summary class="micro" style="cursor: pointer;">手机 SDK 占位工具</summary>
           <div id="chatStubCatalog" class="chip-list" style="margin-top: 8px;"></div>
         </details>
+        <div class="result-card" style="margin-bottom: 14px;">
+          <div class="micro">文字会话素材（点击选择，最多 6 个）</div>
+          <div id="chatAssetPicker" class="chip-list" style="margin-top: 8px;"></div>
+          <div id="chatAssetSummary" class="micro" style="margin-top: 8px;">已选择 0 个素材</div>
+        </div>
         <div class="chat-container">
           <div class="chat-messages" id="chatMessages">
-            <div class="chat-message assistant">你好！告诉我你想要什么拼贴，比如"给我的猫拼一个三拼"或"挑四张去海边玩的照片帮我拼一下"。</div>
+            <div class="chat-message assistant">你好！请选择文字会话素材，然后输入编辑需求，例如“给这张 Live Photo 加黑白滤镜”或“把这两段视频添加转场”。</div>
           </div>
           <div class="chat-input-area">
-            <textarea class="chat-input" id="chatInput" placeholder="输入你的拼贴需求..." rows="1"></textarea>
+            <textarea class="chat-input" id="chatInput" placeholder="输入文字编辑需求..." rows="1"></textarea>
             <button class="chat-send-btn" id="chatSendBtn" type="button">发送</button>
           </div>
         </div>
@@ -1396,6 +1401,7 @@
       activeLayoutId: '',
       keepAspectResize: false,
       conversationHistory: [],
+      chatAssetIds: new Set(),
       sessionId: '',
       sessionRevision: 0,
       sessionLibraryRoot: '',
@@ -1496,6 +1502,8 @@
       chatSendBtn: document.getElementById('chatSendBtn'),
       chatRuntimeStatus: document.getElementById('chatRuntimeStatus'),
       chatStubCatalog: document.getElementById('chatStubCatalog'),
+      chatAssetPicker: document.getElementById('chatAssetPicker'),
+      chatAssetSummary: document.getElementById('chatAssetSummary'),
       parseFileInput: document.getElementById('parseFileInput'),
       parseUploadArea: document.getElementById('parseUploadArea'),
       parseUploadPreview: document.getElementById('parseUploadPreview'),
@@ -2968,6 +2976,7 @@
       state.activeAlbum = '__all__';
       const availableIds = new Set(state.bootstrap.assets.map((asset) => asset.asset_id));
       state.selectedAssetIds = new Set();
+      state.chatAssetIds = new Set(Array.from(state.chatAssetIds).filter((id) => availableIds.has(id)));
       state.layoutItems = state.layoutItems.filter((item) => !item.asset_id || availableIds.has(item.asset_id));
       state.droppedAssetIds = state.layoutItems.filter((item) => item.asset_id).map((item) => item.asset_id);
       renderSummary();
@@ -3258,6 +3267,7 @@
       } else if (view === 'chat') {
         els.viewChat.style.display = '';
         els.viewChatBtn.classList.add('active');
+        renderChatAssets();
         loadTextRuntimeStatus();
         console.log('[switchView] viewChat display:', els.viewChat.style.display);
       } else {
@@ -3284,7 +3294,7 @@
       const msg = document.createElement('div');
       msg.className = 'chat-loading';
       msg.id = 'chatLoadingIndicator';
-      msg.textContent = '正在搜索和匹配';
+      msg.textContent = '正在理解请求并绑定工具';
       els.chatMessages.appendChild(msg);
       els.chatMessages.scrollTop = els.chatMessages.scrollHeight;
     }
@@ -3317,193 +3327,122 @@
       }
     }
 
+    function renderChatAssets() {
+      const assets = currentAssets();
+      els.chatAssetPicker.innerHTML = assets.length === 0
+        ? '<span class="micro">当前素材库为空</span>'
+        : assets.map((asset) => {
+            const selected = state.chatAssetIds.has(asset.asset_id) ? 'selected' : '';
+            const label = asset.metadata?.filename ?? asset.asset_id;
+            return `<button class="chip ${selected}" type="button" data-chat-asset-id="${escapeHtml(asset.asset_id)}">${escapeHtml(label)}</button>`;
+          }).join('');
+      els.chatAssetSummary.textContent = `已选择 ${state.chatAssetIds.size} 个素材`;
+      els.chatAssetPicker.querySelectorAll('[data-chat-asset-id]').forEach((node) => {
+        node.addEventListener('click', () => {
+          const id = node.dataset.chatAssetId;
+          if (state.chatAssetIds.has(id)) {
+            state.chatAssetIds.delete(id);
+          } else if (state.chatAssetIds.size < 6) {
+            state.chatAssetIds.add(id);
+          }
+          renderChatAssets();
+        });
+      });
+    }
+
+    async function updateTextSession(suffix, payload) {
+      const response = await fetch(`/api/v2/sessions/${encodeURIComponent(state.sessionId)}/${suffix}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...payload, expected_revision: state.sessionRevision }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || `文字会话 ${suffix} 更新失败`);
+      state.sessionRevision = data.revision;
+      return data;
+    }
+
+    async function syncTextSessionAssets() {
+      const assetIds = Array.from(state.chatAssetIds);
+      if (assetIds.length === 0) throw new Error('请先选择至少一个文字会话素材');
+      await updateTextSession('assets', { asset_ids: assetIds });
+      await updateTextSession('selection', { selected_asset_ids: assetIds });
+    }
+
     async function sendChatQuery() {
       const query = els.chatInput.value.trim();
       if (!query) return;
       els.chatSendBtn.disabled = true;
-      console.log('[chat] query:', query);
-
-      // Add user message
       addChatMessage(query, 'user');
       els.chatInput.value = '';
       els.chatInput.style.height = 'auto';
-
       addChatLoading();
 
       try {
-        await ensureWebSession(null);
-        // 走 brain planner: /agent/execute 做意图识别 + 任务规划 + 工具执行
-        const payload = {
-          user_id: 'web-chat',
-          mode: 'chat',
-          session_id: state.sessionId,
-          text: query,
-          library_root: els.libraryRootInput.value.trim() || state.bootstrap?.library_root || 'data/live_photo',
-          selected_asset_ids: [],
-          guided_tool_names: [],
-          layout_context: [],
-          operation_log: [],
-          input_image_paths: [],
-          input_video_paths: [],
-          conversation_history: state.conversationHistory.slice(-10),
-        };
-        const response = await fetch('/agent/execute', {
+        await ensureWebSession(state.bootstrap?.library_root);
+        await syncTextSessionAssets();
+        const response = await fetch('/api/v2/chat/turn', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
+          body: JSON.stringify({
+            session_id: state.sessionId,
+            text: query,
+            expected_revision: state.sessionRevision,
+          }),
         });
-        console.log('[chat] response status:', response.status);
         const data = await response.json();
-        console.log('[chat] data:', data);
         removeChatLoading();
+        if (!response.ok) throw new Error(data.detail || `HTTP ${response.status}`);
 
-        if (!response.ok) {
-          addChatMessage('请求失败: ' + (data.detail || data.error || `HTTP ${response.status}`), 'assistant');
-          return;
+        state.sessionRevision = data.session_revision;
+        const result = data.result ?? {};
+        const route = result.route ?? {};
+        const trace = [
+          `语义族: ${route.family ?? '无'}`,
+          `语义要求: ${route.instruction || '—'}`,
+          `媒体事实: ${result.media_kind} × ${result.asset_count}`,
+          `候选工具: ${(result.candidate_tool_ids ?? []).join(', ') || '—'}`,
+        ];
+        if (result.tool_call) {
+          trace.push(`模型工具: ${result.tool_call.tool_id}`);
+          trace.push(`模型参数: ${JSON.stringify(result.tool_call.arguments ?? {})}`);
+        }
+        addChatMessage(trace.join('\n'), 'thinking');
+
+        if (route.reply) {
+          addChatMessage(route.reply, 'assistant');
+        } else if (route.clarification) {
+          addChatMessage(route.clarification, 'assistant');
+        } else if (result.stub_result) {
+          const stub = result.stub_result;
+          addChatMessage([
+            `✓ 已到达手机 SDK 占位工具：${stub.tool_id}`,
+            `SDK 后端：${stub.sdk_backend}`,
+            `绑定素材：${(stub.bound_asset_ids ?? []).join(', ')}`,
+            `dispatch：${stub.dispatch_status}`,
+            `implemented：${stub.implemented}`,
+            `artifact：null`,
+            `publishEligible：${stub.publish_eligible}`,
+          ].join('\n'), 'assistant');
+        } else {
+          addChatMessage(`状态：${result.status ?? 'unknown'}`, 'assistant');
         }
 
-        // 渲染 planner 的意图和规划
-        const plan = data.plan || {};
-        const intent = plan.intent || '(未知意图)';
-        const toolCalls = plan.tool_calls || [];
-        const thinkLines = [`意图: ${intent}`, `规划: ${toolCalls.length} 个工具步骤`];
-        for (const tc of toolCalls) {
-          thinkLines.push(`  → ${tc.tool}: ${tc.reason || ''}`);
-        }
-        if (plan.need_clarification && plan.clarification_questions?.length) {
-          thinkLines.push('需要澄清:');
-          for (const q of plan.clarification_questions) {
-            thinkLines.push(`  ? ${q}`);
-          }
-        }
-        addChatMessage(thinkLines.join('\n'), 'thinking');
-
-        // 如果需要澄清, 显示问题
-        if (plan.need_clarification) {
-          addChatMessage(data.final_response || '请补充更多信息后继续。', 'assistant');
-          return;
-        }
-
-        // 从 tool_results 中提取结果
-        const toolResults = data.tool_results || [];
-        let finalVideo = null;
-        const resultLines = [];
-        for (const tr of toolResults) {
-          const toolName = tr.tool || '';
-          const success = tr.success;
-          const payload = tr.payload || {};
-          if (!success) {
-            resultLines.push(`✗ ${toolName}: ${payload.error || '失败'}`);
-            continue;
-          }
-          // 检查是否有 final_video (collage 工具的输出)
-          if (payload.final_video) {
-            finalVideo = payload.final_video;
-          }
-          // 检查是否有 asset_count (scan_library 等工具)
-          if (payload.asset_count !== undefined) {
-            resultLines.push(`✓ ${toolName}: ${payload.asset_count} 张素材`);
-          }
-          // 检查是否有 matched_ids (search_by_text)
-          if (payload.matched_ids) {
-            resultLines.push(`✓ ${toolName}: 匹配到 ${payload.matched_ids.length} 张`);
-          }
-          // 检查是否有 output_path (export_mp4 等)
-          if (payload.output_path && !finalVideo) {
-            finalVideo = payload.output_path;
-          }
-        }
-        if (resultLines.length) {
-          addChatMessage(resultLines.join('\n'), 'assistant');
-        }
-
-        // 显示 final_response
-        if (data.final_response) {
-          addChatMessage(data.final_response, 'assistant');
-        }
-
-        // 显示最终视频
-        if (finalVideo) {
-          const resultMsg = document.createElement('div');
-          resultMsg.className = 'chat-message result';
-          const header = document.createElement('div');
-          header.textContent = '合成完成！点击视频可放大查看';
-          header.style.marginBottom = '8px';
-          resultMsg.appendChild(header);
-
-          const thumbWrap = document.createElement('div');
-          thumbWrap.style.cssText = 'display:inline-block;cursor:pointer;position:relative;';
-          const thumb = document.createElement('video');
-          thumb.src = '/api/ui/media?path=' + encodeURIComponent(finalVideo) + '&t=' + Date.now();
-          thumb.controls = true;
-          thumb.loop = true;
-          thumb.autoplay = true;
-          thumb.muted = true;
-          thumb.playsInline = true;
-          thumb.style.cssText = 'width:180px;height:240px;border-radius:8px;object-fit:cover;display:block;background:#000;';
-          thumbWrap.appendChild(thumb);
-
-          const badge = document.createElement('div');
-          badge.textContent = '⤢ 放大';
-          badge.style.cssText = 'position:absolute;bottom:4px;right:4px;background:rgba(0,0,0,0.7);color:#fff;font-size:11px;padding:2px 6px;border-radius:4px;pointer-events:none;';
-          thumbWrap.appendChild(badge);
-
-          thumbWrap.addEventListener('click', function() {
-            const overlay = document.createElement('div');
-            overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.85);z-index:9999;display:flex;align-items:center;justify-content:center;';
-            const big = document.createElement('video');
-            big.src = thumb.src;
-            big.controls = true;
-            big.loop = true;
-            big.autoplay = true;
-            big.style.cssText = 'max-width:90vw;max-height:90vh;border-radius:12px;';
-            overlay.appendChild(big);
-            overlay.addEventListener('click', function(e) {
-              if (e.target === overlay) overlay.remove();
-            });
-            const escHandler = function(e) {
-              if (e.key === 'Escape') { overlay.remove(); document.removeEventListener('keydown', escHandler); }
-            };
-            document.addEventListener('keydown', escHandler);
-            document.body.appendChild(overlay);
-          });
-
-          resultMsg.appendChild(thumbWrap);
-          els.chatMessages.appendChild(resultMsg);
-          els.chatMessages.scrollTop = els.chatMessages.scrollHeight;
-        }
-
-        // 记录对话历史，让下一次请求有上下文
-        let historyEntry = { role: 'user', text: query };
-        if (intent !== 'conversation' && toolCalls.length > 0) {
-          // 记录工具执行结果，特别是搜索到的 asset_ids
-          const tr = toolResults.find(t => t.tool === 'smart_collage');
-          if (tr && tr.success) {
-            const p = tr.payload || {};
-            const searchResults = p.search_results || [];
-            historyEntry.result = {
-              intent: intent,
-              final_video: p.final_video || finalVideo || '',
-              selected_template: p.selected_template || {},
-              asset_ids: searchResults.map(r => r.asset_id),
-              query: p.selected_template?.query || query,
-            };
-          }
-        }
-        state.conversationHistory.push(historyEntry);
-        // 也记录 assistant 回复摘要
-        if (data.final_response) {
-          state.conversationHistory.push({ role: 'assistant', text: data.final_response.substring(0, 200) });
-        }
-        // 限制历史长度
+        state.conversationHistory.push({ role: 'user', text: query });
+        state.conversationHistory.push({
+          role: 'assistant',
+          text: result.stub_result
+            ? `stub:${result.stub_result.tool_id}`
+            : route.reply || route.clarification || result.status || '',
+        });
         if (state.conversationHistory.length > 20) {
           state.conversationHistory = state.conversationHistory.slice(-20);
         }
-      } catch (err) {
+      } catch (error) {
         removeChatLoading();
-        addChatMessage('请求失败: ' + err.message, 'assistant');
+        addChatMessage(`请求失败：${error.message}`, 'assistant');
       } finally {
-        els.chatSendBtn.disabled = false;
+        await loadTextRuntimeStatus();
       }
     }
 

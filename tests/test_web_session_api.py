@@ -80,7 +80,7 @@ def test_readiness_and_server_owned_session_state(tmp_path: Path, monkeypatch) -
     catalog = client.get("/api/v2/chat/mobile-tool-stubs")
     assert catalog.status_code == 200
     assert catalog.json()["execution_mode"] == "null_stub"
-    assert catalog.json()["planner_dispatch_connected"] is False
+    assert catalog.json()["planner_dispatch_connected"] is True
     assert len(catalog.json()["tools"]) == 22
 
     invoked = client.post(

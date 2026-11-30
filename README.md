@@ -90,6 +90,9 @@ python scripts/download_planner_model.py --output-root /mnt/ssd/lpa-models
 stub 只证明模型路由和host绑定到达正确工具；返回 `artifact=null`、`implemented=false`、
 `publish_eligible=false`，不得当作媒体执行成功。
 
+纯文字交互入口为 `POST /api/v2/chat/turn`。它先让模型选择语义族，再由host按媒体类型和素材
+数量过滤候选工具，最后进行原生function-call并绑定服务端session中的真实asset ID。
+
 ### 2) 环境说明
 
 - `environment.web.yml` 只恢复网页基础环境，不会安装或下载任何模型。

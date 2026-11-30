@@ -15,6 +15,7 @@ Miniconda installation untouched.
 | Hugging Face models/cache | `/mnt/ssd/lpa-models` |
 | temporary files | `/mnt/ssd/lpa-tmp` |
 | agent state/index/logs | `/mnt/ssd/lpa-web-v2-state` |
+| 4K Live Photo fixtures | `/mnt/ssd/lpa-web-v2-data/live_photo` |
 | worktree convenience link | `.venv -> /mnt/ssd/lpa-web-runtime/env` |
 
 ## Pinned inference stack
@@ -42,3 +43,15 @@ scripts/run_web_cuda.sh
 
 Do not run the web server from the base Conda environment: doing so moves pip,
 Torch, Hugging Face and compiler caches back under the system disk.
+
+## 4K validation fixtures
+
+Three 3840×2160 clips from
+`LianeMarilin/4k-video-annotations@d1ddfc98dfd452653cc54c951e790440332f0c25`
+were converted with the existing `live_photo_cli batch-from-video` path. They
+are for internal technical validation only; source rights are not asserted.
+
+```text
+/mnt/ssd/lpa-web-v2-data/4k-source/download-manifest.json
+/mnt/ssd/lpa-web-v2-data/live_photo/conversion-manifest.json
+```

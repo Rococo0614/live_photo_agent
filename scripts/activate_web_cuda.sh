@@ -61,6 +61,8 @@ export LPA_ALBUM_OPERATION_LOG_FILE="$LPA_STATE_ROOT/logs/album_operations.jsonl
 export LPA_ALBUM_PREPROCESS_INDEX_FILE="$LPA_STATE_ROOT/indexes/album_preprocess_index.jsonl"
 export LPA_GRAPH_RUN_LOG_FILE="$LPA_STATE_ROOT/logs/graph_runs.jsonl"
 export LPA_WEB_SESSION_STORE_FILE="$LPA_STATE_ROOT/web_sessions.json"
+export LPA_DEFAULT_LIBRARY_ROOT="$LPA_SSD_ROOT/lpa-web-v2-data/live_photo"
+export LPA_WEB_ALLOWED_MEDIA_ROOTS="[\"$LPA_SSD_ROOT/lpa-web-v2-data/live_photo\"]"
 
 echo "LPA CUDA environment: $VIRTUAL_ENV"
 echo "LPA model: $LPA_LOCAL_MODEL_DIR"

@@ -15,6 +15,7 @@ class MobileSdkToolSpec(BaseModel):
     sdk_backend: str
     min_assets: int = 1
     max_assets: int = 1
+    accepted_media: list[str] = Field(default_factory=list)
     parameter_schema: dict[str, str] = Field(default_factory=dict)
     execution_mode: str = "null_stub"
 
@@ -40,6 +41,7 @@ def _spec(
     *,
     min_assets: int = 1,
     max_assets: int = 6,
+    media: tuple[str, ...] = ("VIDEO", "LIVE_PHOTO"),
     parameters: dict[str, str] | None = None,
 ) -> MobileSdkToolSpec:
     return MobileSdkToolSpec(
@@ -49,6 +51,7 @@ def _spec(
         sdk_backend=sdk_backend,
         min_assets=min_assets,
         max_assets=max_assets,
+        accepted_media=list(media),
         parameter_schema=parameters or {},
     )
 
@@ -67,15 +70,15 @@ MOBILE_SDK_TOOL_STUBS = (
     _spec("video_filter", "STYLE", "视频色彩与影调滤镜", "vivo_videoeditorsdk", parameters={"effect": "string"}),
     _spec("video_speed", "TEMPORAL", "视频变速", "vivo_videoeditorsdk", parameters={"speed": "number"}),
     _spec("video_reverse", "TEMPORAL", "视频倒放", "vivo_videoreverser"),
-    _spec("brighten", "STYLE", "图片提亮", "vivo_imageprocesssdk", parameters={"brightness": "number"}),
-    _spec("sharpen", "STYLE", "图片锐化", "vivo_imageprocesssdk", parameters={"sharpen": "number"}),
-    _spec("denoise", "STYLE", "图片降噪", "vivo_imageprocesssdk", parameters={"denoise": "number"}),
-    _spec("color_tone", "STYLE", "图片色彩影调", "vivo_imageprocesssdk", parameters={"effect": "string"}),
-    _spec("portrait_beauty", "STYLE", "图片人像美颜", "vivo_imageprocesssdk", parameters={"smooth_skin": "integer"}),
-    _spec("live_photo_filter_effect", "STYLE", "Live Photo 滤镜", "vivo_livephotosdk+vivo_videoeditorsdk", parameters={"effect": "string"}),
-    _spec("live_photo_motion_effect", "STYLE", "Live Photo 动感特效", "vivo_livephotosdk+vivo_mediaeffectsdk", parameters={"effect": "string"}),
-    _spec("set_display_frame", "TEMPORAL", "更换 Live Photo 封面", "vivo_livephotosdk", parameters={"cover_time_ms": "integer"}),
-    _spec("live_xdr_process", "ANALYZE", "Live XDR 资源处理", "vivo_mediaeffectsdk", min_assets=0, max_assets=1),
+    _spec("brighten", "STYLE", "图片提亮", "vivo_imageprocesssdk", media=("IMAGE",), parameters={"brightness": "number"}),
+    _spec("sharpen", "STYLE", "图片锐化", "vivo_imageprocesssdk", media=("IMAGE",), parameters={"sharpen": "number"}),
+    _spec("denoise", "STYLE", "图片降噪", "vivo_imageprocesssdk", media=("IMAGE",), parameters={"denoise": "number"}),
+    _spec("color_tone", "STYLE", "图片色彩影调", "vivo_imageprocesssdk", media=("IMAGE",), parameters={"effect": "string"}),
+    _spec("portrait_beauty", "STYLE", "图片人像美颜", "vivo_imageprocesssdk", media=("IMAGE",), parameters={"smooth_skin": "integer"}),
+    _spec("live_photo_filter_effect", "STYLE", "Live Photo 滤镜；用户明确说 Live Photo 滤镜时优先", "vivo_livephotosdk+vivo_videoeditorsdk", media=("LIVE_PHOTO",), parameters={"effect": "string"}),
+    _spec("live_photo_motion_effect", "STYLE", "Live Photo 动感特效；用户明确说 Live Photo 动感时优先", "vivo_livephotosdk+vivo_mediaeffectsdk", media=("LIVE_PHOTO",), parameters={"effect": "string"}),
+    _spec("set_display_frame", "TEMPORAL", "更换 Live Photo 封面", "vivo_livephotosdk", media=("LIVE_PHOTO",), parameters={"cover_time_ms": "integer"}),
+    _spec("live_xdr_process", "ANALYZE", "Live XDR 资源处理", "vivo_mediaeffectsdk", min_assets=0, max_assets=1, media=("LIVE_PHOTO",)),
 )
 
 MOBILE_SDK_TOOL_STUBS_BY_ID = {spec.tool_id: spec for spec in MOBILE_SDK_TOOL_STUBS}
