@@ -30,6 +30,12 @@ class WebArtifactSummary(BaseModel):
     publish_eligible: bool = False
 
 
+class WebChatMessage(BaseModel):
+    role: str
+    text: str
+    created_at: str = Field(default_factory=lambda: _now())
+
+
 class WebSessionState(BaseModel):
     schema_version: int = 1
     session_id: str
@@ -40,6 +46,7 @@ class WebSessionState(BaseModel):
     layout_context: dict[str, object] | None = None
     artifacts: list[WebArtifactSummary] = Field(default_factory=list)
     tool_events: list[dict[str, object]] = Field(default_factory=list)
+    messages: list[WebChatMessage] = Field(default_factory=list)
     active_artifact_id: str | None = None
     task_status: WebTaskStatus = WebTaskStatus.IDLE
     last_query: str = ""
@@ -186,6 +193,40 @@ class WebSessionStore:
 
         def mutate(state: WebSessionState) -> None:
             state.tool_events = [*state.tool_events[-99:], copied]
+
+        return self._update(session_id, mutate, expected_revision)
+
+    def record_text_turn(
+        self,
+        session_id: str,
+        *,
+        user_text: str,
+        assistant_text: str,
+        event: dict[str, object],
+        retrieved_asset_ids: list[str] | None = None,
+        expected_revision: int | None = None,
+    ) -> WebSessionState:
+        copied = json.loads(json.dumps(event))
+        retrieved = _unique(retrieved_asset_ids or []) if retrieved_asset_ids is not None else None
+
+        def mutate(state: WebSessionState) -> None:
+            if retrieved is not None:
+                state.source_asset_ids = retrieved
+                state.selected_asset_ids = retrieved
+                state.layout_context = None
+                state.artifacts = []
+                state.active_artifact_id = None
+                state.task_status = (
+                    WebTaskStatus.READY_FOR_EDIT if retrieved else WebTaskStatus.IDLE
+                )
+                state.last_error = ""
+            state.tool_events = [*state.tool_events[-99:], copied]
+            state.messages = [
+                *state.messages[-38:],
+                WebChatMessage(role="user", text=user_text),
+                WebChatMessage(role="assistant", text=assistant_text),
+            ]
+            state.last_query = user_text
 
         return self._update(session_id, mutate, expected_revision)
 

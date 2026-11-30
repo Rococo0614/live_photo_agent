@@ -4,6 +4,16 @@ from starlette.testclient import TestClient
 
 from live_photo_agent.api import app
 from live_photo_agent.config import settings
+from live_photo_agent.web_runtime import router as web_router
+from live_photo_agent.web_runtime.semantic_asset_index import (
+    SemanticAssetMatch,
+    SemanticAssetRetrieval,
+)
+from live_photo_agent.web_runtime.text_interaction import (
+    ModelToolCall,
+    SemanticRouteDecision,
+    TextInteractionService,
+)
 
 
 def configure_library(tmp_path: Path, monkeypatch) -> Path:
@@ -103,3 +113,75 @@ def test_readiness_and_server_owned_session_state(tmp_path: Path, monkeypatch) -
     assert persisted["revision"] == 4
     assert persisted["tool_events"][-1]["tool_id"] == "video_filter"
     assert persisted["tool_events"][-1]["artifact"] is None
+
+
+class _RetrievalPlanner:
+    def route(self, query, media, history=None):
+        return SemanticRouteDecision(
+            family="STYLE",
+            instruction="黑白滤镜",
+            asset_query="猫",
+            requested_count=1,
+        )
+
+    def bind_tool(self, query, route, media, candidates):
+        assert media.media_kind == "LIVE_PHOTO"
+        assert media.asset_count == 1
+        assert "live_photo_filter_effect" in {item.tool_id for item in candidates}
+        return ModelToolCall(
+            tool_id="live_photo_filter_effect",
+            arguments={"effect": "黑白"},
+        )
+
+
+class _FakeSemanticIndex:
+    def search(self, library_root, assets, query, *, k):
+        assert query == "猫"
+        assert k == 1
+        return SemanticAssetRetrieval(
+            query=query,
+            requested_count=k,
+            model="test/bge",
+            index_file="/test/index.json",
+            matches=[
+                SemanticAssetMatch(
+                    asset_id=assets[0].asset_id,
+                    score=0.91,
+                    summary="猫在移动",
+                )
+            ],
+        )
+
+
+def test_no_asset_edit_retrieves_host_assets_before_stub_dispatch(
+    tmp_path: Path, monkeypatch
+) -> None:
+    root = configure_library(tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        web_router,
+        "_TEXT_SERVICE",
+        TextInteractionService(planner=_RetrievalPlanner()),
+    )
+    monkeypatch.setattr(web_router, "semantic_asset_index", lambda: _FakeSemanticIndex())
+    client = TestClient(app)
+    created = client.post("/api/v2/sessions", json={"library_root": str(root)}).json()
+
+    response = client.post(
+        "/api/v2/chat/turn",
+        json={
+            "session_id": created["session_id"],
+            "text": "给猫素材加黑白滤镜",
+            "expected_revision": 0,
+        },
+    )
+    assert response.status_code == 200
+    result = response.json()["result"]
+    assert result["status"] == "stub_reached"
+    assert result["retrieval"]["query"] == "猫"
+    assert result["stub_result"]["bound_asset_ids"] == ["cat"]
+
+    persisted = client.get(f"/api/v2/sessions/{created['session_id']}").json()
+    assert persisted["source_asset_ids"] == ["cat"]
+    assert persisted["selected_asset_ids"] == ["cat"]
+    assert len(persisted["messages"]) == 2
+    assert persisted["tool_events"][-1]["retrieval"]["matches"][0]["asset_id"] == "cat"

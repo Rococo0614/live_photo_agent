@@ -23,6 +23,7 @@ from .sessions import (
     WebSessionState,
     WebSessionStore,
 )
+from .semantic_asset_index import SemanticAssetIndex
 from .text_interaction import TextInteractionResult, TextInteractionService, TextSessionMedia
 
 
@@ -62,6 +63,7 @@ class TextTurnRequest(BaseModel):
 
 _STORE: tuple[Path, WebSessionStore] | None = None
 _TEXT_SERVICE: TextInteractionService | None = None
+_SEMANTIC_INDEX: tuple[tuple[Path, Path | None], SemanticAssetIndex] | None = None
 
 
 def session_store() -> WebSessionStore:
@@ -77,6 +79,22 @@ def text_interaction_service() -> TextInteractionService:
     if _TEXT_SERVICE is None:
         _TEXT_SERVICE = TextInteractionService()
     return _TEXT_SERVICE
+
+
+def semantic_asset_index() -> SemanticAssetIndex:
+    global _SEMANTIC_INDEX
+    index_path = settings.semantic_asset_index_file.expanduser().resolve()
+    model_path = (
+        settings.embedding_model_dir.expanduser().resolve()
+        if settings.embedding_model_dir is not None
+        else None
+    )
+    key = (index_path, model_path)
+    if _SEMANTIC_INDEX is None or _SEMANTIC_INDEX[0] != key:
+        if _SEMANTIC_INDEX is not None:
+            _SEMANTIC_INDEX[1].release()
+        _SEMANTIC_INDEX = (key, SemanticAssetIndex(settings))
+    return _SEMANTIC_INDEX[1]
 
 
 @router.post("/sessions", response_model=WebSessionState)
@@ -222,22 +240,73 @@ def execute_text_turn(request: TextTurnRequest) -> dict[str, object]:
             raise SessionRevisionConflict(
                 f"session revision is {session.revision}, expected {request.expected_revision}"
             )
+        query = request.text.strip()
         media = _session_media(session)
-        result = text_interaction_service().execute(request.text.strip(), session, media)
+        service = text_interaction_service()
+        route = service.route(query, session, media)
+        retrieval = None
+        dispatch_session = session
+        retrieved_ids: list[str] | None = None
+        if (
+            media.asset_count == 0
+            and route.family is not None
+            and route.reply is None
+            and route.clarification is None
+            and route.asset_query
+        ):
+            root = require_allowed_path(session.library_root, settings)
+            assets = LibraryService().scan_live_photos(root)
+            retrieval = semantic_asset_index().search(
+                root,
+                assets,
+                route.asset_query,
+                k=route.requested_count,
+            )
+            retrieved_ids = [match.asset_id for match in retrieval.matches]
+            if retrieved_ids:
+                records = {asset.asset_id: asset for asset in assets}
+                selected = [records[asset_id] for asset_id in retrieved_ids]
+                dispatch_session = session.model_copy(
+                    update={
+                        "source_asset_ids": retrieved_ids,
+                        "selected_asset_ids": retrieved_ids,
+                    },
+                    deep=True,
+                )
+                media = _assets_media(selected)
+        result = service.execute(
+            query,
+            dispatch_session,
+            media,
+            route=route,
+            retrieval=retrieval,
+        )
         event = {
             "kind": "text_interaction_turn",
-            "query": request.text.strip(),
+            "query": query,
             "status": result.status,
             "route": result.route.model_dump(mode="json"),
+            "retrieval": (
+                result.retrieval.model_dump(mode="json") if result.retrieval else None
+            ),
             "candidate_tool_ids": result.candidate_tool_ids,
             "tool_call": result.tool_call.model_dump(mode="json") if result.tool_call else None,
             "stub_result": (
                 result.stub_result.model_dump(mode="json") if result.stub_result else None
             ),
         }
-        updated = store.record_tool_event(
+        assistant_text = (
+            result.route.reply
+            or result.route.clarification
+            or result.message
+            or (f"stub:{result.stub_result.tool_id}" if result.stub_result else result.status)
+        )
+        updated = store.record_text_turn(
             request.session_id,
-            event,
+            user_text=query,
+            assistant_text=assistant_text,
+            event=event,
+            retrieved_asset_ids=retrieved_ids if retrieved_ids else None,
             expected_revision=request.expected_revision,
         )
         return {
@@ -267,6 +336,10 @@ def _session_media(session: WebSessionState) -> TextSessionMedia:
     selected = [records[asset_id] for asset_id in target_ids if asset_id in records]
     if len(selected) != len(target_ids):
         raise InvalidSessionState("session assets are stale or missing from the library")
+    return _assets_media(selected)
+
+
+def _assets_media(selected: list) -> TextSessionMedia:
     kinds = {str(asset.metadata.get("media_type", "image")).upper() for asset in selected}
     normalized = {"LIVE_PHOTO" if value == "LIVE_PHOTO" else "IMAGE" for value in kinds}
     media_kind = next(iter(normalized)) if len(normalized) == 1 else "MIXED"

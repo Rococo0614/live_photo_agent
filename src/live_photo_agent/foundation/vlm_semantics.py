@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import contextlib
-import json
 import re
 import tempfile
 from pathlib import Path
@@ -28,8 +27,17 @@ class VLMSemanticAnalyzer:
 
     def enrich_summary(self, asset: LivePhotoAsset, base_summary: AssetPreprocessSummary | None = None) -> dict[str, Any]:
         summary = base_summary or AssetPreprocessSummary(media_format="livephoto" if asset.motion_path else "photo")
-        semantic_payload = self._build_semantic_payload(asset=asset, summary=summary)
-        tags = self._normalize_tags(list(summary.content_tags) + list(semantic_payload.get("search_keywords", [])))
+        semantic_payload = self._build_semantic_payload(asset=asset)
+        # Filename-derived scan tags are intentionally not carried into a successful
+        # semantic pass.  The persisted tags below must be attributable to pixels seen
+        # by the VLM, not to an asset name such as ``dinosaur_climb``.
+        tags = self._normalize_tags(
+            list(semantic_payload.get("search_keywords", []))
+            + list(semantic_payload.get("scene_tags", []))
+            + list(semantic_payload.get("subject_tags", []))
+            + list(semantic_payload.get("motion_tags", []))
+            + [str(semantic_payload.get("theme", ""))]
+        )
         content_summary = str(semantic_payload.get("summary") or summary.content_summary or asset.image_path.stem)
         coarse_semantics = dict(summary.coarse_semantics)
         coarse_semantics.update(
@@ -53,6 +61,8 @@ class VLMSemanticAnalyzer:
                 "motion_tags": semantic_payload.get("motion_tags", []),
                 "search_keywords": semantic_payload.get("search_keywords", []),
                 "theme": semantic_payload.get("theme", ""),
+                "frames_analyzed": semantic_payload.get("frames_analyzed", 1),
+                "temporal_grid": semantic_payload.get("temporal_grid", False),
             }
         )
         provenance = dict(summary.provenance)
@@ -60,6 +70,9 @@ class VLMSemanticAnalyzer:
             {
                 "semantic_producer": semantic_payload.get("producer", "local_vlm"),
                 "semantic_version": semantic_payload.get("version", "v1"),
+                "semantic_model": semantic_payload.get("model", "local_vlm"),
+                "semantic_frames_analyzed": semantic_payload.get("frames_analyzed", 1),
+                "semantic_temporal_grid": semantic_payload.get("temporal_grid", False),
             }
         )
         return {
@@ -70,31 +83,30 @@ class VLMSemanticAnalyzer:
             "provenance": provenance,
         }
 
-    def _build_semantic_payload(self, asset: LivePhotoAsset, summary: AssetPreprocessSummary) -> dict[str, Any]:
-        provider = "local_vlm"
-        model_name = "local_vlm"
+    def _build_semantic_payload(self, asset: LivePhotoAsset) -> dict[str, Any]:
+        from ..web_runtime.vlm_identity import (
+            VLM_REPO_ID,
+            VLM_REVISION,
+            vlm_manifest_matches,
+        )
+
+        model_root = (
+            Path(settings.vlm_model_dir).expanduser().resolve()
+            if settings.vlm_model_dir
+            else None
+        )
+        pinned = bool(model_root and vlm_manifest_matches(model_root))
+        provider = "qwen3_vl" if pinned else "local_vlm"
+        model_name = (
+            f"{VLM_REPO_ID}@{VLM_REVISION}"
+            if pinned
+            else (model_root.name if model_root else "local_vlm")
+        )
         source = "local_vlm"
 
-        try:
-            payload = self._call_local_vlm(asset)
-        except Exception as exc:
-            payload = None
-            print(f"  [vlm_semantics] local VLM failed for {asset.image_path.name}: {exc}")
-
+        payload = self._call_local_vlm(asset)
         if payload is None:
-            summary_text = summary.content_summary or asset.image_path.stem
-            return {
-                "producer": provider,
-                "model": model_name,
-                "source": source,
-                "summary": summary_text,
-                "scene_tags": [],
-                "subject_tags": [],
-                "motion_tags": [],
-                "search_keywords": [],
-                "theme": "",
-                "version": "v1",
-            }
+            raise RuntimeError("VLM returned no visual semantics")
 
         payload.setdefault("producer", provider)
         payload.setdefault("model", model_name)
@@ -112,17 +124,31 @@ class VLMSemanticAnalyzer:
                 return None
 
             images: list[Image.Image] = []
+            frame_count = 0
+            temporal_grid = False
             if has_video and video_path and Path(video_path).exists():
-                images = self._extract_key_frames(video_path)
+                frames = self._extract_key_frames(video_path)
+                frame_count = len(frames)
+                if len(frames) > 1:
+                    images = [self._stitch_temporal_grid(frames)]
+                    temporal_grid = True
+                else:
+                    images = frames
                 if not images and has_image and image_path and Path(image_path).exists():
                     images = [Image.open(image_path).convert("RGB")]
+                    frame_count = 1
             elif has_image and image_path and Path(image_path).exists():
                 images = [Image.open(image_path).convert("RGB")]
+                frame_count = 1
 
             if not images:
                 return None
 
-            prompt = self._build_user_prompt(asset=asset, has_video=has_video, has_image=has_image)
+            prompt = self._build_user_prompt(
+                has_video=has_video,
+                frame_count=frame_count,
+                temporal_grid=temporal_grid,
+            )
             system_prompt = self._default_prompt()
 
             text = chat_with_images(
@@ -134,9 +160,19 @@ class VLMSemanticAnalyzer:
 
             parsed = parse_json_response(text)
             if parsed is None:
-                return {"summary": text[:200] if text else asset.image_path.stem}
+                raise ValueError("VLM response is not a JSON object")
 
-            return self._normalize_payload(parsed)
+            normalized = self._normalize_payload(parsed)
+            if not normalized["summary"]:
+                raise ValueError("VLM response has no summary")
+            if not any(
+                normalized[key]
+                for key in ("scene_tags", "subject_tags", "motion_tags", "search_keywords")
+            ):
+                raise ValueError("VLM response has no semantic tags")
+            normalized["frames_analyzed"] = frame_count
+            normalized["temporal_grid"] = temporal_grid
+            return normalized
 
     def _extract_key_frames(self, video_path: str, max_frames: int = 4) -> list:
         """Extract evenly-spaced key frames from a video as PIL Images."""
@@ -152,21 +188,34 @@ class VLMSemanticAnalyzer:
             cap.release()
             return []
 
-        indices = [int(total * (i + 0.5) / max_frames) for i in range(min(max_frames, total))]
+        sample_count = min(max_frames, total)
+        indices = (
+            [0]
+            if sample_count == 1
+            else [round((total - 1) * i / (sample_count - 1)) for i in range(sample_count)]
+        )
         frames = []
         for idx in indices:
             cap.set(cv2.CAP_PROP_POS_FRAMES, idx)
             ret, frame = cap.read()
             if ret:
                 frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-                h, w = frame_rgb.shape[:2]
-                scale = 448 / max(h, w)
-                if scale < 1.0:
-                    frame_rgb = cv2.resize(frame_rgb, (int(w * scale), int(h * scale)))
                 frames.append(Image.fromarray(frame_rgb))
 
         cap.release()
         return frames
+
+    def _stitch_temporal_grid(self, frames: list) -> Any:
+        """Match the phone's fixed 512×512, 2×2 temporal-grid input."""
+        from PIL import Image
+
+        if len(frames) == 1:
+            return frames[0].resize((512, 512), Image.Resampling.BILINEAR)
+        canvas = Image.new("RGB", (512, 512), color=(0, 0, 0))
+        for index, frame in enumerate(frames[:4]):
+            cell = frame.resize((256, 256), Image.Resampling.BILINEAR)
+            canvas.paste(cell, ((index % 2) * 256, (index // 2) * 256))
+        return canvas
 
     @contextlib.contextmanager
     def _media_context(self, asset: LivePhotoAsset) -> Generator[tuple, None, None]:
@@ -194,25 +243,29 @@ class VLMSemanticAnalyzer:
         return {
             "summary": str(parsed.get("summary") or parsed.get("content_summary") or ""),
             "theme": str(parsed.get("theme") or ""),
-            "scene_tags": list(parsed.get("scene_tags") or []),
-            "subject_tags": list(parsed.get("subject_tags") or []),
-            "motion_tags": list(parsed.get("motion_tags") or []),
-            "search_keywords": list(parsed.get("search_keywords") or []),
+            "scene_tags": self._tag_list(parsed.get("scene_tags")),
+            "subject_tags": self._tag_list(parsed.get("subject_tags")),
+            "motion_tags": self._tag_list(parsed.get("motion_tags")),
+            "search_keywords": self._tag_list(parsed.get("search_keywords")),
         }
 
-    def _build_user_prompt(self, asset: LivePhotoAsset, has_video: bool, has_image: bool) -> str:
-        if has_video and has_image:
-            media_desc = "一段 live photo（包含视频和封面图）"
-            observe_instruction = "请仔细观看视频内容（关注画面动态变化）以及封面图，"
+    def _build_user_prompt(self, has_video: bool, frame_count: int, temporal_grid: bool) -> str:
+        if temporal_grid:
+            cells = ["左上", "右上", "左下", "右下"]
+            filled = "、".join(cells[:frame_count])
+            blank = "、".join(cells[frame_count:])
+            layout = (
+                f"输入是同一段 Live Photo 短视频的 {frame_count} 个关键帧拼图，"
+                f"按时间先后排列在：{filled}"
+                + ("，四格均已填满。" if not blank else f"；{blank}为空白，请忽略。")
+                + "请对比主体的位置、姿态与肢体变化，判断动作和运动趋势。"
+            )
         elif has_video:
-            media_desc = "一段视频"
-            observe_instruction = "请仔细观看视频内容（关注画面动态变化），"
+            layout = "输入是一段 Live Photo 的单帧画面，请描述实际画面内容与主体。"
         else:
-            media_desc = "一张图片"
-            observe_instruction = "请仔细分析图片内容，"
+            layout = "输入是一张图片，请描述实际画面内容与主体。"
         return (
-            f"这是{media_desc}，文件名: {asset.image_path.name}。\n"
-            f"{observe_instruction}"
+            f"{layout}\n"
             "提取一个适合 agent 检索的语义摘要。\n"
             "输出必须是纯 JSON，字段包含：\n"
             "  summary      （1 句话，描述素材核心内容，贴近用户搜索语义）\n"
@@ -221,6 +274,7 @@ class VLMSemanticAnalyzer:
             "  subject_tags （2-5 个主体标签：人物、物体、事件、动作主体）\n"
             "  motion_tags  （1-3 个动作或动态描述标签，如无动态则写 static）\n"
             "  search_keywords（至少 5 个可检索短词，涵盖主题、场景、人物、动作）\n"
+            "summary 禁止提及拼图、网格、帧序号、左上右下等排版信息。"
             "不能包含任何解释文字，只输出 JSON。"
         )
 
@@ -245,3 +299,12 @@ class VLMSemanticAnalyzer:
             if text not in normalized:
                 normalized.append(text)
         return normalized
+
+    def _tag_list(self, value: Any) -> list[str]:
+        if isinstance(value, str):
+            values = [value]
+        elif isinstance(value, list):
+            values = value
+        else:
+            values = []
+        return [str(item).strip() for item in values if str(item).strip()]

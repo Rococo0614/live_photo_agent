@@ -12,7 +12,7 @@ from live_photo_agent.web_runtime.text_interaction import (
 
 
 class FakePlanner:
-    def route(self, query, media):
+    def route(self, query, media, history=None):
         return SemanticRouteDecision(family="STYLE", instruction="黑白滤镜")
 
     def bind_tool(self, query, route, media, candidates):
@@ -21,6 +21,22 @@ class FakePlanner:
             tool_id="live_photo_filter_effect",
             arguments={"effect": "黑白", "asset_ids": ["invented"]},
         )
+
+
+class FakeConversationPlanner:
+    def route(self, query, media, history=None):
+        return SemanticRouteDecision(reply="我是Live Photo Agent。")
+
+    def bind_tool(self, query, route, media, candidates):
+        raise AssertionError("conversation must not bind a tool")
+
+
+class LegacyTwoArgumentConversationPlanner:
+    def route(self, query, media):
+        return SemanticRouteDecision(reply="兼容旧适配器。")
+
+    def bind_tool(self, query, route, media, candidates):
+        raise AssertionError("conversation must not bind a tool")
 
 
 def test_live_photo_text_turn_reaches_null_stub_with_host_ids() -> None:
@@ -62,6 +78,31 @@ def test_dynamic_catalog_filters_family_media_and_arity() -> None:
         "COMPOSE", TextSessionMedia(media_kind="LIVE_PHOTO", asset_count=2)
     )
     assert {item.tool_id for item in transition} == {"video_transition"}
+
+
+def test_no_asset_conversation_is_allowed_but_edit_requests_ask_for_assets() -> None:
+    empty = WebSessionState(session_id="empty", library_root="/library")
+    media = TextSessionMedia(media_kind="NONE", asset_count=0)
+    conversation = TextInteractionService(planner=FakeConversationPlanner()).execute(
+        "你好，你是谁？", empty, media
+    )
+    assert conversation.status == "reply"
+    assert conversation.route.reply == "我是Live Photo Agent。"
+
+    edit = TextInteractionService(planner=FakePlanner()).execute(
+        "给素材加黑白滤镜", empty, media
+    )
+    assert edit.status == "needs_assets"
+    assert edit.tool_call is None
+    assert "选择至少一个素材" in edit.message
+
+
+def test_service_keeps_two_argument_planner_adapter_compatibility() -> None:
+    empty = WebSessionState(session_id="empty", library_root="/library")
+    result = TextInteractionService(
+        planner=LegacyTwoArgumentConversationPlanner()
+    ).execute("你好", empty, TextSessionMedia(media_kind="NONE", asset_count=0))
+    assert result.route.reply == "兼容旧适配器。"
 
 
 def test_model_output_parsers_accept_qwen_tool_call_format() -> None:

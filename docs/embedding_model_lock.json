@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "role": "semantic_asset_retrieval",
+  "repo_id": "BAAI/bge-small-zh-v1.5",
+  "revision": "7999e1d3359715c523056ef9478215996d62a620",
+  "architecture": "BertModel",
+  "dimension": 512,
+  "pooling": "attention-mask mean + L2 normalization",
+  "desktop": {
+    "format": "huggingface_safetensors",
+    "device": "cpu"
+  },
+  "mobile": {
+    "format": "onnx",
+    "device": "cpu",
+    "embedding_version": "bge-small-zh-v1.5-mean-v1"
+  }
+}

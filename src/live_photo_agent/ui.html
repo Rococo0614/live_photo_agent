@@ -1289,7 +1289,7 @@
         </div>
         <div class="chat-container">
           <div class="chat-messages" id="chatMessages">
-            <div class="chat-message assistant">你好！请选择文字会话素材，然后输入编辑需求，例如“给这张 Live Photo 加黑白滤镜”或“把这两段视频添加转场”。</div>
+            <div class="chat-message assistant">你好！你可以直接描述要找的素材和编辑需求，也可以先手动选择素材。例如“给雨中攀爬的恐龙加黑白滤镜”或“找两段视频添加转场”。</div>
           </div>
           <div class="chat-input-area">
             <textarea class="chat-input" id="chatInput" placeholder="输入文字编辑需求..." rows="1"></textarea>
@@ -3316,9 +3316,10 @@
         const catalog = await toolsResponse.json();
         const readiness = await readinessResponse.json();
         const plannerReady = readiness.capabilities?.agent_chat === true;
+        const retrievalReady = readiness.capabilities?.semantic_search === true;
         const dispatchReady = catalog.planner_dispatch_connected === true;
         els.chatSendBtn.disabled = !(plannerReady && dispatchReady);
-        els.chatRuntimeStatus.textContent = `${model.repo_id}@${model.revision.slice(0, 12)} · 桌面 ${model.desktop_format} · 手机 ${model.mobile_format} · 权重${model.downloaded ? '已下载' : '未下载'} · Planner ${plannerReady ? '可用' : readiness.components?.planner?.detail ?? '不可用'} · 新 Router ${dispatchReady ? '已连接' : '待连接'}`;
+        els.chatRuntimeStatus.textContent = `${model.repo_id}@${model.revision.slice(0, 12)} · 桌面 ${model.desktop_format} · 手机 ${model.mobile_format} · 权重${model.downloaded ? '已下载' : '未下载'} · Planner ${plannerReady ? '可用' : readiness.components?.planner?.detail ?? '不可用'} · BGE ${retrievalReady ? '可用' : readiness.components?.embedding?.detail ?? '不可用'} · 新 Router ${dispatchReady ? '已连接' : '待连接'}`;
         els.chatStubCatalog.innerHTML = (catalog.tools ?? []).map((tool) =>
           `<span class="chip" title="${escapeHtml(tool.sdk_backend)} · null stub">${escapeHtml(tool.tool_id)}</span>`
         ).join('');
@@ -3334,9 +3335,17 @@
         : assets.map((asset) => {
             const selected = state.chatAssetIds.has(asset.asset_id) ? 'selected' : '';
             const label = asset.metadata?.filename ?? asset.asset_id;
-            return `<button class="chip ${selected}" type="button" data-chat-asset-id="${escapeHtml(asset.asset_id)}">${escapeHtml(label)}</button>`;
+            const semantic = asset.preprocess_summary?.semantic_signals ?? {};
+            const summary = semantic.summary ?? asset.preprocess_summary?.content_summary ?? '';
+            const tags = [...(semantic.scene_tags ?? []), ...(semantic.subject_tags ?? []), ...(semantic.motion_tags ?? [])].join(' · ');
+            return `<button class="chip ${selected}" type="button" data-chat-asset-id="${escapeHtml(asset.asset_id)}" title="${escapeHtml([summary, tags].filter(Boolean).join(' | '))}">${escapeHtml(label)}${summary ? ` · ${escapeHtml(summary)}` : ''}</button>`;
           }).join('');
-      els.chatAssetSummary.textContent = `已选择 ${state.chatAssetIds.size} 个素材`;
+      const selectedSummaries = assets
+        .filter((asset) => state.chatAssetIds.has(asset.asset_id))
+        .map((asset) => asset.preprocess_summary?.semantic_signals?.summary ?? asset.preprocess_summary?.content_summary ?? asset.asset_id);
+      const taggedCount = assets.filter((asset) => asset.preprocess_summary?.provenance?.semantic_producer === 'qwen3_vl').length;
+      const temporalCount = assets.filter((asset) => asset.preprocess_summary?.semantic_signals?.temporal_grid === true && asset.preprocess_summary?.semantic_signals?.frames_analyzed === 4).length;
+      els.chatAssetSummary.textContent = `Qwen3-VL 预标注 ${taggedCount}/${assets.length} · 四帧时序网格 ${temporalCount}/${assets.length} · 已选择 ${state.chatAssetIds.size} 个素材${selectedSummaries.length ? ` · ${selectedSummaries.join('；')}` : ''}`;
       els.chatAssetPicker.querySelectorAll('[data-chat-asset-id]').forEach((node) => {
         node.addEventListener('click', () => {
           const id = node.dataset.chatAssetId;
@@ -3364,7 +3373,6 @@
 
     async function syncTextSessionAssets() {
       const assetIds = Array.from(state.chatAssetIds);
-      if (assetIds.length === 0) throw new Error('请先选择至少一个文字会话素材');
       await updateTextSession('assets', { asset_ids: assetIds });
       await updateTextSession('selection', { selected_asset_ids: assetIds });
     }
@@ -3397,9 +3405,17 @@
         state.sessionRevision = data.session_revision;
         const result = data.result ?? {};
         const route = result.route ?? {};
+        const retrieval = result.retrieval ?? null;
+        const retrievedMatches = retrieval?.matches ?? [];
+        if (retrievedMatches.length > 0) {
+          state.chatAssetIds = new Set(retrievedMatches.map((item) => item.asset_id));
+          renderChatAssets();
+        }
         const trace = [
           `语义族: ${route.family ?? '无'}`,
           `语义要求: ${route.instruction || '—'}`,
+          `素材查询: ${route.asset_query || '—'}`,
+          `BGE 检索: ${retrievedMatches.map((item) => `${item.asset_id} (${Number(item.score).toFixed(3)})`).join(', ') || '—'}`,
           `媒体事实: ${result.media_kind} × ${result.asset_count}`,
           `候选工具: ${(result.candidate_tool_ids ?? []).join(', ') || '—'}`,
         ];
@@ -3424,6 +3440,8 @@
             `artifact：null`,
             `publishEligible：${stub.publish_eligible}`,
           ].join('\n'), 'assistant');
+        } else if (result.status === 'needs_assets') {
+          addChatMessage(result.message || '请先选择素材。', 'assistant');
         } else {
           addChatMessage(`状态：${result.status ?? 'unknown'}`, 'assistant');
         }

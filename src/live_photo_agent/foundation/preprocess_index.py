@@ -273,7 +273,11 @@ class OfflinePreprocessIndexer:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(payload, encoding="utf-8")
 
-    def enrich_semantics_pass(self, force: bool = False) -> dict[str, int]:
+    def enrich_semantics_pass(
+        self,
+        force: bool = False,
+        library_root: Path | None = None,
+    ) -> dict[str, int]:
         """Walk existing JSONL rows and fill in VLM semantic signals where missing.
 
         A row is considered "already enriched" only when ``semantic_signals``
@@ -287,12 +291,20 @@ class OfflinePreprocessIndexer:
         if not _settings.vlm_model_dir:
             return {"total": 0, "enriched": 0, "skipped": 0, "failed": 0, "reason": "VLM disabled (LPA_VLM_MODEL_DIR not set)"}
         rows = self._read_index_rows()
+        target_root = str(library_root.resolve()) if library_root is not None else None
+        target_rows = [
+            row for row in rows
+            if target_root is None or str(row.get("library_root", "")) == target_root
+        ]
         enriched = 0
         skipped = 0
         failed = 0
         new_rows: list[dict[str, object]] = []
 
         for idx, row in enumerate(rows, 1):
+            if target_root is not None and str(row.get("library_root", "")) != target_root:
+                new_rows.append(row)
+                continue
             asset_id = str(row.get("asset_id", "?"))
             summary_dict = row.get("summary")
             if not isinstance(summary_dict, dict):
@@ -366,8 +378,8 @@ class OfflinePreprocessIndexer:
 
         self._write_index_rows(new_rows)
         print(
-            f"\nenrich-semantics done: total={len(rows)} enriched={enriched} "
+            f"\nenrich-semantics done: total={len(target_rows)} enriched={enriched} "
             f"skipped={skipped} failed={failed}",
             flush=True,
         )
-        return {"total": len(rows), "enriched": enriched, "skipped": skipped, "failed": failed}
+        return {"total": len(target_rows), "enriched": enriched, "skipped": skipped, "failed": failed}

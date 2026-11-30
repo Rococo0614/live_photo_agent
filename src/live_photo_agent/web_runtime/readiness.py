@@ -127,19 +127,48 @@ def planner_readiness(config: Settings = settings) -> ComponentReadiness:
 
 
 def vlm_readiness(config: Settings = settings) -> ComponentReadiness:
-    return _model_snapshot(
+    snapshot = _model_snapshot(
         config.vlm_model_dir,
-        dependency_modules=("torch", "transformers", "PIL"),
+        dependency_modules=("torch", "torchvision", "transformers", "PIL"),
         label="VLM",
     )
+    if snapshot.status == ComponentStatus.READY and config.enforce_shared_vlm_identity:
+        from .vlm_identity import VLM_REPO_ID, VLM_REVISION, vlm_manifest_matches
+
+        root = Path(str(snapshot.metadata["model_dir"]))
+        if not vlm_manifest_matches(root):
+            return ComponentReadiness(
+                status=ComponentStatus.UNAVAILABLE,
+                detail=f"VLM identity must be {VLM_REPO_ID}@{VLM_REVISION}",
+                metadata={"model_dir": str(root)},
+            )
+    return snapshot
 
 
 def embedding_readiness(config: Settings = settings) -> ComponentReadiness:
-    return _model_snapshot(
+    snapshot = _model_snapshot(
         config.embedding_model_dir,
-        dependency_modules=("numpy", "sentence_transformers"),
+        dependency_modules=("numpy", "torch", "transformers"),
         label="embedding",
     )
+    if snapshot.status == ComponentStatus.READY and config.enforce_shared_embedding_identity:
+        from .embedding_identity import (
+            EMBEDDING_REPO_ID,
+            EMBEDDING_REVISION,
+            embedding_manifest_matches,
+        )
+
+        root = Path(str(snapshot.metadata["model_dir"]))
+        if not embedding_manifest_matches(root):
+            return ComponentReadiness(
+                status=ComponentStatus.UNAVAILABLE,
+                detail=(
+                    "embedding identity must be "
+                    f"{EMBEDDING_REPO_ID}@{EMBEDDING_REVISION}"
+                ),
+                metadata={"model_dir": str(root)},
+            )
+    return snapshot
 
 
 def probe_readiness(

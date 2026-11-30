@@ -9,6 +9,8 @@ interaction paths:
 2. VLM template parsing.
 
 This phase changes only the third pure-text module.
+The Qwen3-VL pre-tagging job runs as a separate offline process; it does not
+replace the existing model-generic template-parser UI or its interaction path.
 
 ## Shared planner identity
 
@@ -43,14 +45,26 @@ claim SDK execution or produce a placeholder media file.
 ## Implemented text flow
 
 ```text
-browser-selected Live Photo IDs
-→ revisioned server session
-→ Qwen semantic family route
+revisioned server session (selected IDs may be empty)
+→ Qwen semantic family + asset_query/requested_count route
+→ host BGE retrieval from audited VLM tags when no IDs are selected
 → host media/count filtering (maximum 10 candidates)
 → Qwen native function-call using Android tool IDs
 → host asset-ID binding
 → audited null stub
 ```
+
+An empty session remains conversational: greetings and capability questions go
+directly to the shared Qwen planner. For an edit request, Qwen extracts only the
+semantic asset query and requested count; the host runs pinned BGE retrieval,
+validates current fingerprints, binds real IDs, then performs media/count tool
+filtering. A deictic request with no searchable description, an empty match set,
+or incompatible arity ends as `needs_assets`; no stub is called.
+
+User and assistant messages are persisted atomically with the turn audit in the
+revisioned server session. The six most recent messages are included in the next
+semantic-route prompt. A real-model two-turn no-asset check remembered the name
+“小明” across requests.
 
 The browser never sends media paths to the model, and model tool schemas do not
 contain asset-ID, path, URI or output-directory fields.
@@ -61,12 +75,23 @@ contain asset-ID, path, URI or output-directory fields.
   `LianeMarilin/4k-video-annotations@d1ddfc98...`;
 - model/API matrix: conversation, filter, reverse, cover, motion, transition and
   vertical stack — 7/7 passed;
-- browser E2E selected `dinosaur_climb`, submitted a black/white request, and
-  rendered `live_photo_filter_effect → reached_stub → artifact=null` with no
-  page errors.
+- browser E2E started with no selected assets, completed a normal conversation,
+  extracted `asset_query=雨中攀爬金属结构的恐龙`, retrieved `dinosaur_climb`
+  through BGE (score `0.747225`), and rendered
+  `live_photo_filter_effect → reached_stub → artifact=null` with no page errors.
+- Qwen3-VL-4B-Instruct sampled `0/33/66/100%`, packed the frames into the same
+  512×512 temporal grid used by the phone, and persisted
+  summary/theme/scene/subject/motion/search tags for 3/3 assets. Filenames were
+  not included in the VLM prompt. BGE embeddings were also built for 3/3 assets.
+- a separate real-model no-asset API run persisted the retrieved host asset ID
+  and complete route/retrieval/stub audit in one revision.
 
 ```text
-/mnt/ssd/lpa-web-v2-state/logs/text-turn-e2e-matrix-final-v2.json
+/mnt/ssd/lpa-web-v2-state/logs/text-turn-e2e-matrix-final-v3.json
 /mnt/ssd/lpa-web-v2-state/browser-e2e/report.json
 /mnt/ssd/lpa-web-v2-state/browser-e2e/text-interaction-pass.png
+/mnt/ssd/lpa-web-v2-state/logs/no-asset-needs-description-e2e.json
+/mnt/ssd/lpa-web-v2-state/logs/no-asset-multiturn-e2e.json
+/mnt/ssd/lpa-web-v2-state/logs/no-asset-bge-stub-e2e.json
+/mnt/ssd/lpa-web-v2-state/logs/livephoto-tagging-report.json
 ```

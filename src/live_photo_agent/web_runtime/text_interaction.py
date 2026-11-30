@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from inspect import Parameter, signature
 import json
 import re
 from threading import Lock
@@ -17,7 +18,8 @@ from .mobile_tool_stubs import (
     MobileSdkToolSpec,
     model_tool_schema,
 )
-from .sessions import WebSessionState
+from .sessions import WebChatMessage, WebSessionState
+from .semantic_asset_index import SemanticAssetRetrieval
 
 
 ALLOWED_FAMILIES = {"COMPOSE", "STYLE", "TEMPORAL", "ANALYZE"}
@@ -28,6 +30,8 @@ class SemanticRouteDecision(BaseModel):
     instruction: str = ""
     reply: str | None = None
     clarification: str | None = None
+    asset_query: str = ""
+    requested_count: int = 1
     raw_output: str = ""
     latency_ms: int = 0
 
@@ -47,7 +51,9 @@ class TextInteractionResult(BaseModel):
     candidate_tool_ids: list[str] = Field(default_factory=list)
     tool_call: ModelToolCall | None = None
     stub_result: MobileSdkStubResult | None = None
+    retrieval: SemanticAssetRetrieval | None = None
     status: str
+    message: str = ""
 
 
 @dataclass(slots=True)
@@ -63,7 +69,12 @@ class DesktopTextToolPlanner:
         self.planner = planner or QwenPlanner()
         self._lock = Lock()
 
-    def route(self, query: str, media: TextSessionMedia) -> SemanticRouteDecision:
+    def route(
+        self,
+        query: str,
+        media: TextSessionMedia,
+        history: list[WebChatMessage] | None = None,
+    ) -> SemanticRouteDecision:
         system = (
             "你是手机与网页共享的媒体语义路由器。只输出一个JSON对象，不要markdown。"
             "你只决定语义族，不决定具体工具、asset ID、文件或SDK。"
@@ -79,13 +90,28 @@ class DesktopTextToolPlanner:
             "{\"family\":\"COMPOSE\",\"instruction\":\"淡入淡出转场\"}。"
             "信息不足输出 {\"clarification\":\"...\"}；"
             "媒体操作输出 {\"family\":\"STYLE\",\"instruction\":\"用户要求的效果\"}。"
+            "当asset_count=0且用户描述了要找的素材时，还必须输出asset_query和requested_count；"
+            "asset_query只保留画面主体、场景、动作或时间语义，禁止包含滤镜、倒放、拼贴等编辑效果。"
+            "requested_count必须是1到6的整数；转场通常为2，上下三段通常为3。"
+            "如果asset_count=0且用户只说‘这张/它’、没有任何可检索内容，输出clarification，"
+            "不要臆造asset_query。"
+            "示例：‘给雨中攀爬围栏的恐龙加黑白’且无素材时输出"
+            "{\"family\":\"STYLE\",\"instruction\":\"黑白滤镜\","
+            "\"asset_query\":\"雨中攀爬围栏的恐龙\",\"requested_count\":1}。"
         )
         user = (
             f"用户原话：{query}\n"
             f"宿主事实：media_kind={media.media_kind}, asset_count={media.asset_count}。"
         )
+        messages = [{"role": "system", "content": system}]
+        messages.extend(
+            {"role": item.role, "content": item.text}
+            for item in (history or [])[-6:]
+            if item.role in {"user", "assistant"} and item.text.strip()
+        )
+        messages.append({"role": "user", "content": user})
         raw, latency = self._generate(
-            [{"role": "system", "content": system}, {"role": "user", "content": user}],
+            messages,
             tools=None,
             max_new_tokens=96,
         )
@@ -93,6 +119,12 @@ class DesktopTextToolPlanner:
         family = str(payload.get("family", "")).upper() or None
         if family is not None and family not in ALLOWED_FAMILIES:
             raise ValueError(f"unsupported semantic family: {family}")
+        try:
+            requested_count = int(payload.get("requested_count", 1))
+        except (TypeError, ValueError):
+            requested_count = 1
+        asset_query_raw = payload.get("asset_query", "")
+        asset_query = asset_query_raw.strip() if isinstance(asset_query_raw, str) else ""
         return SemanticRouteDecision(
             family=family,
             instruction=str(payload.get("instruction", "")),
@@ -100,6 +132,8 @@ class DesktopTextToolPlanner:
             clarification=(
                 str(payload["clarification"]) if payload.get("clarification") else None
             ),
+            asset_query=asset_query,
+            requested_count=max(1, min(requested_count, 6)),
             raw_output=raw,
             latency_ms=latency,
         )
@@ -196,19 +230,46 @@ class TextInteractionService:
         query: str,
         session: WebSessionState,
         media: TextSessionMedia,
+        *,
+        route: SemanticRouteDecision | None = None,
+        retrieval: SemanticAssetRetrieval | None = None,
     ) -> TextInteractionResult:
-        route = self.planner.route(query, media)
+        route = route or self.route(query, session, media)
         if route.reply is not None:
             return TextInteractionResult(
                 query=query, route=route, media_kind=media.media_kind,
-                asset_count=media.asset_count, status="reply"
+                asset_count=media.asset_count, retrieval=retrieval, status="reply"
             )
         if route.clarification is not None or route.family is None:
             return TextInteractionResult(
                 query=query, route=route, media_kind=media.media_kind,
-                asset_count=media.asset_count, status="clarification"
+                asset_count=media.asset_count, retrieval=retrieval, status="clarification"
+            )
+        if media.asset_count == 0:
+            return TextInteractionResult(
+                query=query,
+                route=route,
+                media_kind=media.media_kind,
+                asset_count=0,
+                retrieval=retrieval,
+                status="needs_assets",
+                message=(
+                    "没有检索到匹配素材，请补充要找的主体、场景或动作。"
+                    if route.asset_query
+                    else "请描述要查找的素材，或先选择至少一个素材。"
+                ),
             )
         candidates = compatible_stub_tools(route.family, media)
+        if not candidates:
+            return TextInteractionResult(
+                query=query,
+                route=route,
+                media_kind=media.media_kind,
+                asset_count=media.asset_count,
+                retrieval=retrieval,
+                status="needs_assets",
+                message="检索到的素材类型或数量不满足该编辑操作，请补充条件或手动选择。",
+            )
         call = self.planner.bind_tool(query, route, media, candidates)
         stub = MobileSdkNullExecutor().invoke(call.tool_id, session, call.arguments)
         return TextInteractionResult(
@@ -219,8 +280,23 @@ class TextInteractionService:
             candidate_tool_ids=[spec.tool_id for spec in candidates],
             tool_call=call,
             stub_result=stub,
+            retrieval=retrieval,
             status="stub_reached",
         )
+
+    def route(
+        self,
+        query: str,
+        session: WebSessionState,
+        media: TextSessionMedia,
+    ) -> SemanticRouteDecision:
+        parameters = list(signature(self.planner.route).parameters.values())
+        supports_history = len(parameters) >= 3 or any(
+            item.kind == Parameter.VAR_POSITIONAL for item in parameters
+        )
+        if supports_history:
+            return self.planner.route(query, media, session.messages)
+        return self.planner.route(query, media)
 
 
 def compatible_stub_tools(family: str, media: TextSessionMedia) -> list[MobileSdkToolSpec]:

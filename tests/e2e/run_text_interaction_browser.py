@@ -49,6 +49,12 @@ def main() -> None:
     errors: list[str] = []
     try:
         wait_for_server(url)
+        bootstrap = json.load(urllib.request.urlopen(f"{url}/api/ui/bootstrap"))
+        dinosaur = next(
+            asset for asset in bootstrap["assets"] if asset["asset_id"] == "dinosaur_climb"
+        )
+        expected_summary = dinosaur["preprocess_summary"]["semantic_signals"]["summary"]
+        assert expected_summary
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(
                 executable_path="/usr/bin/google-chrome",
@@ -62,14 +68,25 @@ def main() -> None:
             page.wait_for_function(
                 "document.querySelector('#chatRuntimeStatus').textContent.includes('新 Router 已连接')"
             )
-            page.locator('[data-chat-asset-id="dinosaur_climb"]').click()
-            page.fill("#chatInput", "给这张 Live Photo 加黑白滤镜")
+            assert "BGE 可用" in page.locator("#chatRuntimeStatus").inner_text()
+            assert "Qwen3-VL 预标注 3/3" in page.locator("#chatAssetSummary").inner_text()
+            assert "四帧时序网格 3/3" in page.locator("#chatAssetSummary").inner_text()
+            picker_text = page.locator("#chatAssetPicker").inner_text()
+            assert expected_summary in picker_text
+            page.fill("#chatInput", "你好，你是谁？")
+            page.click("#chatSendBtn")
+            page.wait_for_function(
+                "document.querySelector('#chatMessages').textContent.includes('语义族: 无')",
+                timeout=120_000,
+            )
+            page.fill("#chatInput", "给雨中攀爬金属结构的恐龙素材加黑白滤镜")
             page.click("#chatSendBtn")
             page.wait_for_function(
                 "document.querySelector('#chatMessages').textContent.includes('已到达手机 SDK 占位工具：live_photo_filter_effect')",
                 timeout=120_000,
             )
             text = page.locator("#chatMessages").inner_text()
+            assert "BGE 检索: dinosaur_climb" in text
             assert "artifact：null" in text
             assert "implemented：false" in text
             assert "publishEligible：false" in text
@@ -80,14 +97,25 @@ def main() -> None:
         session = json.load(urllib.request.urlopen(f"{url}/api/v2/sessions/{session_id}"))
         event = session["tool_events"][-1]
         assert event["kind"] == "text_interaction_turn"
+        assert event["retrieval"]["matches"][0]["asset_id"] == "dinosaur_climb"
         assert event["tool_call"]["tool_id"] == "live_photo_filter_effect"
         assert event["stub_result"]["artifact"] is None
         assert event["stub_result"]["publish_eligible"] is False
+        assert len(session["messages"]) == 4
+        assert session["messages"][0]["role"] == "user"
+        assert session["messages"][1]["role"] == "assistant"
+        assert session["source_asset_ids"] == ["dinosaur_climb"]
         report = {
             "status": "pass",
+            "no_asset_conversation": True,
+            "semantic_summary_visible": True,
+            "pretag_status_visible": True,
+            "no_asset_bge_retrieval": True,
             "session_id": session_id,
             "tool_id": event["tool_call"]["tool_id"],
             "artifact": None,
+            "message_count": len(session["messages"]),
+            "retrieved_asset_ids": session["source_asset_ids"],
             "page_errors": errors,
         }
         (args.output_dir / "report.json").write_text(

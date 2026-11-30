@@ -86,12 +86,24 @@ pip install -e .[download]
 python scripts/download_planner_model.py --output-root /mnt/ssd/lpa-models
 ```
 
+Live Photo 前置语义标注使用与手机 QNN 包同源的 VLM：
+
+```bash
+python scripts/download_vlm_model.py --output-root /mnt/ssd/lpa-models
+python scripts/download_embedding_model.py --output-root /mnt/ssd/lpa-models
+scripts/run_livephoto_tagging.sh --force
+```
+
 网页端暂不实现的 vivo SDK 工具通过 `/api/v2/chat/mobile-tool-stubs` 暴露同名 null stub。
 stub 只证明模型路由和host绑定到达正确工具；返回 `artifact=null`、`implemented=false`、
 `publish_eligible=false`，不得当作媒体执行成功。
 
 纯文字交互入口为 `POST /api/v2/chat/turn`。它先让模型选择语义族，再由host按媒体类型和素材
 数量过滤候选工具，最后进行原生function-call并绑定服务端session中的真实asset ID。
+无素材时允许问候和普通对话；编辑请求由 Qwen 提炼 `asset_query/requested_count`，host 使用固定
+BGE 索引检索真实素材，再进入媒体/数量过滤与工具绑定。无法提炼查询或没有匹配时才返回
+`needs_assets`，不会调用工具。
+对话消息保存在服务端session并用于后续多轮语义路由。
 
 ### 2) 环境说明
 
@@ -100,7 +112,7 @@ stub 只证明模型路由和host绑定到达正确工具；返回 `artifact=nul
 - **CUDA 版本下限**：`torch` 必须是 **cu128 及以上**。Blackwell 显卡（RTX 50xx）算力为 `sm_120`，
   任何 cu121 wheel 都不含该架构，跑 CUDA kernel 会直接报
   `no kernel image is available for execution on the device`。
-- **transformers 版本下限**：本地 VLM 使用 Qwen2.5-VL 时，应使用与模型仓库兼容的 transformers 版本。
+- **transformers 版本下限**：本地 VLM 使用 Qwen3-VL 时，应使用与模型仓库兼容的 transformers 版本。
 - `ffmpeg` 不从 conda `defaults` 安装：该 channel 的构建剥离了 GPL 组件、不含 `libx264`，
   会导致 L0 的 trim/concat/export 失败。请用系统 ffmpeg 或 conda-forge 版本。
 - IQA 评测依赖（`pip install -e .[iqa]`）与新版 `torch` 可能冲突，需要时再单独安装。

@@ -23,6 +23,7 @@ Miniconda installation untouched.
 ```text
 Python       3.11.18
 PyTorch      2.9.1+cu128
+Torchvision  0.24.1+cu128
 Transformers 4.57.6
 Accelerate   1.x
 Planner      Qwen/Qwen3-4B-Instruct-2507@cdbee75f...
@@ -39,6 +40,29 @@ Run with:
 
 ```bash
 scripts/run_web_cuda.sh
+```
+
+Run offline Live Photo semantic tagging separately (with the web server stopped):
+
+```bash
+scripts/run_livephoto_tagging.sh --force
+```
+
+This process loads only Qwen3-VL-4B-Instruct on GPU, writes semantic tags to the
+SSD preprocess index, releases the VLM, then builds the pinned CPU BGE index and
+exits. The ordinary web server does not export `LPA_VLM_MODEL_DIR`, preventing
+Planner and VLM from accidentally staying resident on the GPU together.
+
+Pinned VLM and retrieval model:
+
+```text
+Qwen/Qwen3-VL-4B-Instruct@ebb281ec70b05090aa6165b016eac8ec08e71b17
+desktop: BF16 safetensors
+phone:   W4A16 QNN/Genie
+
+BAAI/bge-small-zh-v1.5@7999e1d3359715c523056ef9478215996d62a620
+desktop: HF safetensors, CPU mean pooling + L2
+phone:   ONNX, CPU, bge-small-zh-v1.5-mean-v1
 ```
 
 Do not run the web server from the base Conda environment: doing so moves pip,

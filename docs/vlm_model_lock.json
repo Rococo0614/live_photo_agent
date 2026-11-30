@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "role": "live_photo_semantic_tagger",
+  "repo_id": "Qwen/Qwen3-VL-4B-Instruct",
+  "revision": "ebb281ec70b05090aa6165b016eac8ec08e71b17",
+  "architecture": "Qwen3VLForConditionalGeneration",
+  "parameter_count": 4437815808,
+  "input_contract": {
+    "sample_points": [0.0, 0.333333, 0.666667, 1.0],
+    "layout": "2x2_temporal_grid",
+    "canvas": "512x512",
+    "filename_exposed_to_model": false
+  },
+  "desktop": {
+    "format": "huggingface_bf16_safetensors",
+    "quantized": false
+  },
+  "mobile": {
+    "format": "qnn_genie_w4a16",
+    "quantized": true,
+    "directory": "models/vlm"
+  }
+}

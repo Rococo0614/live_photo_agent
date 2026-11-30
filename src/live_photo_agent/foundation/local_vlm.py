@@ -3,7 +3,8 @@
 所有需要 VLM 的模块 (vlm_scorer, vlm_semantics, template_parser, asset_summarize)
 都通过这里加载和调用，避免重复加载模型、避免任何云端 endpoint 调用。
 
-模型: Qwen2.5-VL-7B-Instruct (默认)，通过 LPA_VLM_MODEL_DIR 配置。
+模型通过 LPA_VLM_MODEL_DIR 配置；Live Photo 离线标注脚本固定使用
+Qwen3-VL-4B-Instruct，现有模板解析入口仍保持模型可配置。
 按需加载，使用完毕后由调用方释放 (release_runtime)。
 支持 NF4 int4 量化 (~5GB VRAM) 或 fp16 (~15GB VRAM)。
 """
@@ -37,7 +38,7 @@ def get_runtime() -> LocalVLMRuntime:
     if model_dir is None:
         raise RuntimeError(
             "LPA_VLM_MODEL_DIR is required for local VLM. "
-            "Set it to the path of a local Qwen2.5-VL model directory."
+            "Set it to a compatible local vision-language model directory."
         )
 
     try:

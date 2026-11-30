@@ -33,6 +33,7 @@ class Settings(BaseSettings):
     # directory is required before semantic search is advertised as available.
     embedding_model_dir: Path | None = None
     embedding_device: str = "cpu"
+    enforce_shared_embedding_identity: bool = False
 
     # VLM (视觉语言模型): 本地 VL 模型, 按需加载, 不再支持云端 endpoint
     vlm_model_dir: Path | None = None
@@ -41,6 +42,9 @@ class Settings(BaseSettings):
     vlm_quantization: str = "nf4"
     vlm_max_new_tokens: int = 256
     vlm_template_score_candidate_limit: int = 3
+    # The existing template parser remains model-generic. The dedicated offline
+    # Live Photo tagging wrapper turns this on for the phone-paired Qwen3-VL.
+    enforce_shared_vlm_identity: bool = False
 
     # Diffusion (生图): 本地 diffusion 模型, 预留接口
     diffusion_model_dir: Path | None = None
@@ -63,6 +67,7 @@ class Settings(BaseSettings):
     album_catalog_file: Path = Field(default_factory=lambda: Path.cwd() / ".album_catalog.json")
     album_operation_log_file: Path = Field(default_factory=lambda: Path.cwd() / ".album_operations.jsonl")
     album_preprocess_index_file: Path = Field(default_factory=lambda: Path.cwd() / ".album_preprocess_index.jsonl")
+    semantic_asset_index_file: Path = Field(default_factory=lambda: Path.cwd() / ".semantic_asset_index.json")
 
     # Observability
     graph_observability_enabled: bool = True

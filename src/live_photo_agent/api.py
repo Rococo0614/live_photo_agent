@@ -335,7 +335,7 @@ def album_sync(request: AlbumSyncRequest) -> dict[str, object]:
     # Step 2 is optional. A missing VLM must not turn the deterministic scan
     # into an implicit model error or a fake successful semantic index.
     if request.enrich_semantics:
-        indexer.enrich_semantics_pass(force=request.force)
+        indexer.enrich_semantics_pass(force=request.force, library_root=library_root)
     return {**report.to_dict(), "semantic_enrichment_requested": request.enrich_semantics}
 
 

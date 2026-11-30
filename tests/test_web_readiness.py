@@ -9,6 +9,12 @@ from live_photo_agent.web_runtime.paths import (
     resolve_library_root,
 )
 from live_photo_agent.web_runtime.readiness import ComponentStatus, probe_readiness
+from live_photo_agent.web_runtime.embedding_identity import (
+    EMBEDDING_REPO_ID,
+    EMBEDDING_REVISION,
+    embedding_manifest_matches,
+)
+from live_photo_agent.web_runtime.vlm_identity import VLM_REPO_ID, VLM_REVISION, vlm_manifest_matches
 
 
 def settings_for(tmp_path: Path, **updates) -> Settings:
@@ -63,3 +69,34 @@ def test_library_never_falls_back_to_workspace_and_media_is_allowlisted(tmp_path
     media = requested / "photo.jpg"
     media.write_bytes(b"jpeg")
     assert require_allowed_path(media, config) == media.resolve()
+
+
+def test_vlm_lock_matches_phone_model_family() -> None:
+    assert VLM_REPO_ID == "Qwen/Qwen3-VL-4B-Instruct"
+    assert VLM_REVISION == "ebb281ec70b05090aa6165b016eac8ec08e71b17"
+
+
+def test_vlm_manifest_rejects_wrong_revision(tmp_path: Path) -> None:
+    for name in (
+        "config.json", "model.safetensors.index.json",
+        "model-00001-of-00002.safetensors", "model-00002-of-00002.safetensors",
+    ):
+        (tmp_path / name).write_text("stub")
+    (tmp_path / "download-manifest.json").write_text(
+        '{"repo_id":"Qwen/Qwen3-VL-4B-Instruct","revision":"wrong"}'
+    )
+    assert vlm_manifest_matches(tmp_path) is False
+
+
+def test_embedding_lock_matches_phone_bge_family() -> None:
+    assert EMBEDDING_REPO_ID == "BAAI/bge-small-zh-v1.5"
+    assert EMBEDDING_REVISION == "7999e1d3359715c523056ef9478215996d62a620"
+
+
+def test_embedding_manifest_rejects_wrong_revision(tmp_path: Path) -> None:
+    for name in ("config.json", "model.safetensors", "tokenizer.json", "vocab.txt"):
+        (tmp_path / name).write_text("stub")
+    (tmp_path / "download-manifest.json").write_text(
+        '{"repo_id":"BAAI/bge-small-zh-v1.5","revision":"wrong"}'
+    )
+    assert embedding_manifest_matches(tmp_path) is False

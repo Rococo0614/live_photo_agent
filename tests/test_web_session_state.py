@@ -80,3 +80,22 @@ def test_replacing_cast_clears_stale_layout_and_artifacts(tmp_path: Path) -> Non
     assert session.selected_asset_ids == []
     assert session.layout_context is None
     assert session.active_artifact_id is None
+
+
+def test_text_turn_messages_and_audit_persist_together(tmp_path: Path) -> None:
+    store = WebSessionStore(tmp_path / "sessions.json")
+    session = store.create(tmp_path / "library")
+    session = store.record_text_turn(
+        session.session_id,
+        user_text="你好",
+        assistant_text="你好，我是 Live Photo Agent。",
+        event={"kind": "text_interaction_turn", "status": "reply"},
+        expected_revision=0,
+    )
+    restored = WebSessionStore(tmp_path / "sessions.json").get(session.session_id)
+    assert [(item.role, item.text) for item in restored.messages] == [
+        ("user", "你好"),
+        ("assistant", "你好，我是 Live Photo Agent。"),
+    ]
+    assert restored.tool_events[-1]["status"] == "reply"
+    assert restored.last_query == "你好"
