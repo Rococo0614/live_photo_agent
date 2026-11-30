@@ -203,23 +203,25 @@ class WebSessionStore:
         user_text: str,
         assistant_text: str,
         event: dict[str, object],
-        retrieved_asset_ids: list[str] | None = None,
+        resolved_asset_ids: list[str] | None = None,
+        error_message: str = "",
         expected_revision: int | None = None,
     ) -> WebSessionState:
         copied = json.loads(json.dumps(event))
-        retrieved = _unique(retrieved_asset_ids or []) if retrieved_asset_ids is not None else None
+        resolved = _unique(resolved_asset_ids or []) if resolved_asset_ids is not None else None
 
         def mutate(state: WebSessionState) -> None:
-            if retrieved is not None:
-                state.source_asset_ids = retrieved
-                state.selected_asset_ids = retrieved
-                state.layout_context = None
-                state.artifacts = []
-                state.active_artifact_id = None
+            if resolved is not None:
+                cast_changed = resolved != state.source_asset_ids
+                state.source_asset_ids = resolved
+                state.selected_asset_ids = resolved
+                if cast_changed:
+                    state.layout_context = None
+                    state.artifacts = []
+                    state.active_artifact_id = None
                 state.task_status = (
-                    WebTaskStatus.READY_FOR_EDIT if retrieved else WebTaskStatus.IDLE
+                    WebTaskStatus.READY_FOR_EDIT if resolved else WebTaskStatus.IDLE
                 )
-                state.last_error = ""
             state.tool_events = [*state.tool_events[-99:], copied]
             state.messages = [
                 *state.messages[-38:],
@@ -227,6 +229,7 @@ class WebSessionStore:
                 WebChatMessage(role="assistant", text=assistant_text),
             ]
             state.last_query = user_text
+            state.last_error = error_message
 
         return self._update(session_id, mutate, expected_revision)
 

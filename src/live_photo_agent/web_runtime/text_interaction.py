@@ -272,6 +272,8 @@ class TextInteractionService:
             )
         call = self.planner.bind_tool(query, route, media, candidates)
         stub = MobileSdkNullExecutor().invoke(call.tool_id, session, call.arguments)
+        retrieved_count = len(retrieval.matches) if retrieval is not None else 0
+        retrieval_note = f"已检索并选择 {retrieved_count} 个匹配素材，" if retrieved_count else ""
         return TextInteractionResult(
             query=query,
             route=route,
@@ -282,6 +284,10 @@ class TextInteractionService:
             stub_result=stub,
             retrieval=retrieval,
             status="stub_reached",
+            message=(
+                f"{retrieval_note}路由验证完成；已到达手机工具 {call.tool_id}。"
+                "网页端没有执行手机 SDK，也没有生成或发布媒体。"
+            ),
         )
 
     def route(

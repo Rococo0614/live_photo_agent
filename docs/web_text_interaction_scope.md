@@ -46,12 +46,14 @@ claim SDK execution or produce a placeholder media file.
 
 ```text
 revisioned server session (selected IDs may be empty)
+→ one turn request carries the client selection snapshot
 → Qwen semantic family + asset_query/requested_count route
 → host BGE retrieval from audited VLM tags when no IDs are selected
 → host media/count filtering (maximum 10 candidates)
 → Qwen native function-call using Android tool IDs
 → host asset-ID binding
 → audited null stub
+→ one atomic commit of resolved assets + messages + audit
 ```
 
 An empty session remains conversational: greetings and capability questions go
@@ -65,6 +67,14 @@ User and assistant messages are persisted atomically with the turn audit in the
 revisioned server session. The six most recent messages are included in the next
 semantic-route prompt. A real-model two-turn no-asset check remembered the name
 “小明” across requests.
+
+The browser and backend also negotiate text protocol `v3`. A stale backend is
+shown as a restart-required mismatch and the send control stays disabled. Failed
+planner/runtime turns are persisted with their query, error kind, assistant
+message and resulting revision instead of disappearing from the interaction
+record. Successful null-stub turns store a natural-language, non-execution
+message rather than feeding `stub:<tool_id>` back into model history. A tab
+reload restores the same server session from `sessionStorage`.
 
 The browser never sends media paths to the model, and model tool schemas do not
 contain asset-ID, path, URI or output-directory fields.
@@ -85,6 +95,8 @@ contain asset-ID, path, URI or output-directory fields.
   not included in the VLM prompt. BGE embeddings were also built for 3/3 assets.
 - a separate real-model no-asset API run persisted the retrieved host asset ID
   and complete route/retrieval/stub audit in one revision.
+- browser E2E completed two turns at revision `2` (not the previous six), then
+  reloaded and restored the same session and natural-language history.
 
 ```text
 /mnt/ssd/lpa-web-v2-state/logs/text-turn-e2e-matrix-final-v3.json

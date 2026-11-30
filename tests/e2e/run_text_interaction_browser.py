@@ -69,6 +69,8 @@ def main() -> None:
                 "document.querySelector('#chatRuntimeStatus').textContent.includes('新 Router 已连接')"
             )
             assert "BGE 可用" in page.locator("#chatRuntimeStatus").inner_text()
+            assert "协议 v3" in page.locator("#chatRuntimeStatus").inner_text()
+            assert "State production_web_sessions.json" in page.locator("#chatRuntimeStatus").inner_text()
             assert "Qwen3-VL 预标注 3/3" in page.locator("#chatAssetSummary").inner_text()
             assert "四帧时序网格 3/3" in page.locator("#chatAssetSummary").inner_text()
             picker_text = page.locator("#chatAssetPicker").inner_text()
@@ -82,16 +84,28 @@ def main() -> None:
             page.fill("#chatInput", "给雨中攀爬金属结构的恐龙素材加黑白滤镜")
             page.click("#chatSendBtn")
             page.wait_for_function(
-                "document.querySelector('#chatMessages').textContent.includes('已到达手机 SDK 占位工具：live_photo_filter_effect')",
+                "document.querySelector('#chatMessages').textContent.includes('已到达手机工具 live_photo_filter_effect')",
                 timeout=120_000,
             )
             text = page.locator("#chatMessages").inner_text()
             assert "BGE 检索: dinosaur_climb" in text
-            assert "artifact：null" in text
-            assert "implemented：false" in text
-            assert "publishEligible：false" in text
+            assert "artifact: null" in text
+            assert "implemented: false" in text
+            assert "publishEligible: false" in text
+            assert "网页端没有执行手机 SDK" in text
             session_id = page.evaluate("state.sessionId")
             page.screenshot(path=args.output_dir / "text-interaction-pass.png", full_page=True)
+
+            page.reload(wait_until="networkidle")
+            page.click("#viewChatBtn")
+            page.wait_for_function(
+                "(expected) => state.sessionId === expected",
+                arg=session_id,
+                timeout=30_000,
+            )
+            restored_text = page.locator("#chatMessages").inner_text()
+            assert "给雨中攀爬金属结构的恐龙素材加黑白滤镜" in restored_text
+            assert "网页端没有执行手机 SDK" in restored_text
             browser.close()
 
         session = json.load(urllib.request.urlopen(f"{url}/api/v2/sessions/{session_id}"))
@@ -102,15 +116,20 @@ def main() -> None:
         assert event["stub_result"]["artifact"] is None
         assert event["stub_result"]["publish_eligible"] is False
         assert len(session["messages"]) == 4
+        assert session["revision"] == 2
         assert session["messages"][0]["role"] == "user"
         assert session["messages"][1]["role"] == "assistant"
         assert session["source_asset_ids"] == ["dinosaur_climb"]
+        assert session["messages"][-1]["text"].startswith("已检索并选择 1 个匹配素材")
+        assert not session["messages"][-1]["text"].startswith("stub:")
         report = {
             "status": "pass",
             "no_asset_conversation": True,
             "semantic_summary_visible": True,
             "pretag_status_visible": True,
             "no_asset_bge_retrieval": True,
+            "atomic_turn_revision": True,
+            "session_restore": True,
             "session_id": session_id,
             "tool_id": event["tool_call"]["tool_id"],
             "artifact": None,

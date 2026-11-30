@@ -100,10 +100,14 @@ stub 只证明模型路由和host绑定到达正确工具；返回 `artifact=nul
 
 纯文字交互入口为 `POST /api/v2/chat/turn`。它先让模型选择语义族，再由host按媒体类型和素材
 数量过滤候选工具，最后进行原生function-call并绑定服务端session中的真实asset ID。
+浏览器把当前选择作为同一个 turn 的快照提交；服务端在一次 revision 中原子写入素材状态、
+user/assistant 消息与审计，不再在发送前执行两次独立的 assets/selection 更新。
 无素材时允许问候和普通对话；编辑请求由 Qwen 提炼 `asset_query/requested_count`，host 使用固定
 BGE 索引检索真实素材，再进入媒体/数量过滤与工具绑定。无法提炼查询或没有匹配时才返回
 `needs_assets`，不会调用工具。
 对话消息保存在服务端session并用于后续多轮语义路由。
+前后端通过文字交互协议版本握手；代码或环境更新后如果旧 uvicorn 仍在运行，页面会禁用发送并
+明确提示重启，而不是让新版 HTML 调用旧后端。
 
 ### 2) 环境说明
 

@@ -1293,7 +1293,7 @@
           </div>
           <div class="chat-input-area">
             <textarea class="chat-input" id="chatInput" placeholder="输入文字编辑需求..." rows="1"></textarea>
-            <button class="chat-send-btn" id="chatSendBtn" type="button">发送</button>
+            <button class="chat-send-btn" id="chatSendBtn" type="button" disabled>发送</button>
           </div>
         </div>
       </div>
@@ -1375,6 +1375,8 @@
   </div>
 
   <script>
+    const CHAT_PROTOCOL_VERSION = 3;
+    const CHAT_INTRO_TEXT = '你好！你可以直接描述要找的素材和编辑需求，也可以先手动选择素材。例如“给雨中攀爬的恐龙加黑白滤镜”或“找两段视频添加转场”。';
     window.addEventListener('error', (e) => {
       console.error('[GLOBAL ERROR]', e.message, 'at', e.filename + ':' + e.lineno + ':' + e.colno);
       const dbg = document.getElementById('debug-bar');
@@ -1400,7 +1402,6 @@
       pendingTemplateId: '',
       activeLayoutId: '',
       keepAspectResize: false,
-      conversationHistory: [],
       chatAssetIds: new Set(),
       sessionId: '',
       sessionRevision: 0,
@@ -2991,8 +2992,55 @@
       await fetchPlannerConfig();
     }
 
+    function chatSessionStorageKey(libraryRoot) {
+      return `lpa:text-session:${encodeURIComponent(libraryRoot || 'default')}`;
+    }
+
+    function renderChatSessionMessages(messages) {
+      els.chatMessages.innerHTML = '';
+      addChatMessage(CHAT_INTRO_TEXT, 'assistant');
+      (messages ?? []).forEach((message) => {
+        if (message?.role === 'user' || message?.role === 'assistant') {
+          addChatMessage(message.text ?? '', message.role);
+        }
+      });
+    }
+
+    function applyWebSession(session, { restoreMessages = false } = {}) {
+      state.sessionId = session.session_id;
+      state.sessionRevision = session.revision;
+      state.sessionLibraryRoot = session.library_root;
+      const availableIds = new Set((state.bootstrap?.assets ?? []).map((asset) => asset.asset_id));
+      const serverIds = session.selected_asset_ids?.length
+        ? session.selected_asset_ids
+        : (session.source_asset_ids ?? []);
+      state.chatAssetIds = new Set(serverIds.filter((id) => availableIds.has(id)));
+      renderChatAssets();
+      if (restoreMessages) renderChatSessionMessages(session.messages ?? []);
+    }
+
+    async function restoreWebSession(libraryRoot) {
+      if (!libraryRoot) return false;
+      const key = chatSessionStorageKey(libraryRoot);
+      const sessionId = sessionStorage.getItem(key);
+      if (!sessionId) return false;
+      const response = await fetch(`/api/v2/sessions/${encodeURIComponent(sessionId)}`);
+      if (!response.ok) {
+        sessionStorage.removeItem(key);
+        return false;
+      }
+      const session = await response.json();
+      if (session.library_root !== libraryRoot) {
+        sessionStorage.removeItem(key);
+        return false;
+      }
+      applyWebSession(session, { restoreMessages: true });
+      return true;
+    }
+
     async function ensureWebSession(libraryRoot) {
       if (state.sessionId && (libraryRoot == null || state.sessionLibraryRoot === libraryRoot)) return;
+      if (await restoreWebSession(libraryRoot)) return;
       const response = await fetch('/api/v2/sessions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -3000,9 +3048,8 @@
       });
       if (!response.ok) throw new Error(`session create failed: ${response.status}`);
       const session = await response.json();
-      state.sessionId = session.session_id;
-      state.sessionRevision = session.revision;
-      state.sessionLibraryRoot = session.library_root;
+      sessionStorage.setItem(chatSessionStorageKey(session.library_root), session.session_id);
+      applyWebSession(session, { restoreMessages: true });
     }
 
     async function runGeneration(retryOptions = {}) {
@@ -3269,6 +3316,11 @@
         els.viewChatBtn.classList.add('active');
         renderChatAssets();
         loadTextRuntimeStatus();
+        if (!state.sessionId) {
+          restoreWebSession(state.bootstrap?.library_root).catch((error) => {
+            console.warn('[chat session restore]', error);
+          });
+        }
         console.log('[switchView] viewChat display:', els.viewChat.style.display);
       } else {
         els.viewGenerate.style.display = '';
@@ -3318,12 +3370,19 @@
         const plannerReady = readiness.capabilities?.agent_chat === true;
         const retrievalReady = readiness.capabilities?.semantic_search === true;
         const dispatchReady = catalog.planner_dispatch_connected === true;
-        els.chatSendBtn.disabled = !(plannerReady && dispatchReady);
-        els.chatRuntimeStatus.textContent = `${model.repo_id}@${model.revision.slice(0, 12)} · 桌面 ${model.desktop_format} · 手机 ${model.mobile_format} · 权重${model.downloaded ? '已下载' : '未下载'} · Planner ${plannerReady ? '可用' : readiness.components?.planner?.detail ?? '不可用'} · BGE ${retrievalReady ? '可用' : readiness.components?.embedding?.detail ?? '不可用'} · 新 Router ${dispatchReady ? '已连接' : '待连接'}`;
+        const protocolReady = catalog.protocol_version === CHAT_PROTOCOL_VERSION;
+        els.chatSendBtn.disabled = !(plannerReady && dispatchReady && protocolReady);
+        const protocolLabel = protocolReady
+          ? `协议 v${CHAT_PROTOCOL_VERSION}`
+          : `协议不匹配（前端 v${CHAT_PROTOCOL_VERSION} / 后端 ${catalog.protocol_version ?? '旧版'}，请重启服务）`;
+        const statePath = readiness.components?.session_store?.metadata?.path ?? 'unknown';
+        const stateFile = statePath.split('/').pop();
+        els.chatRuntimeStatus.textContent = `${model.repo_id}@${model.revision.slice(0, 12)} · 桌面 ${model.desktop_format} · 手机 ${model.mobile_format} · 权重${model.downloaded ? '已下载' : '未下载'} · Planner ${plannerReady ? '可用' : readiness.components?.planner?.detail ?? '不可用'} · BGE ${retrievalReady ? '可用' : readiness.components?.embedding?.detail ?? '不可用'} · State ${stateFile} · ${protocolLabel} · 新 Router ${dispatchReady ? '已连接' : '待连接'}`;
         els.chatStubCatalog.innerHTML = (catalog.tools ?? []).map((tool) =>
           `<span class="chip" title="${escapeHtml(tool.sdk_backend)} · null stub">${escapeHtml(tool.tool_id)}</span>`
         ).join('');
       } catch (error) {
+        els.chatSendBtn.disabled = true;
         els.chatRuntimeStatus.textContent = String(error);
       }
     }
@@ -3359,50 +3418,39 @@
       });
     }
 
-    async function updateTextSession(suffix, payload) {
-      const response = await fetch(`/api/v2/sessions/${encodeURIComponent(state.sessionId)}/${suffix}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...payload, expected_revision: state.sessionRevision }),
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.detail || `文字会话 ${suffix} 更新失败`);
-      state.sessionRevision = data.revision;
-      return data;
-    }
-
-    async function syncTextSessionAssets() {
-      const assetIds = Array.from(state.chatAssetIds);
-      await updateTextSession('assets', { asset_ids: assetIds });
-      await updateTextSession('selection', { selected_asset_ids: assetIds });
-    }
-
     async function sendChatQuery() {
       const query = els.chatInput.value.trim();
-      if (!query) return;
+      if (!query || els.chatSendBtn.disabled) return;
       els.chatSendBtn.disabled = true;
-      addChatMessage(query, 'user');
-      els.chatInput.value = '';
-      els.chatInput.style.height = 'auto';
-      addChatLoading();
 
       try {
         await ensureWebSession(state.bootstrap?.library_root);
-        await syncTextSessionAssets();
+        addChatMessage(query, 'user');
+        els.chatInput.value = '';
+        els.chatInput.style.height = 'auto';
+        addChatLoading();
         const response = await fetch('/api/v2/chat/turn', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             session_id: state.sessionId,
             text: query,
+            selected_asset_ids: Array.from(state.chatAssetIds),
             expected_revision: state.sessionRevision,
           }),
         });
         const data = await response.json();
         removeChatLoading();
-        if (!response.ok) throw new Error(data.detail || `HTTP ${response.status}`);
+        if (Number.isInteger(data.session_revision)) {
+          state.sessionRevision = data.session_revision;
+        }
+        if (!response.ok) {
+          const detail = typeof data.detail === 'string'
+            ? data.detail
+            : JSON.stringify(data.detail ?? {});
+          throw new Error(detail || `HTTP ${response.status}`);
+        }
 
-        state.sessionRevision = data.session_revision;
         const result = data.result ?? {};
         const route = result.route ?? {};
         const retrieval = result.retrieval ?? null;
@@ -3423,6 +3471,13 @@
           trace.push(`模型工具: ${result.tool_call.tool_id}`);
           trace.push(`模型参数: ${JSON.stringify(result.tool_call.arguments ?? {})}`);
         }
+        if (result.stub_result) {
+          const stub = result.stub_result;
+          trace.push(`stub dispatch: ${stub.dispatch_status}`);
+          trace.push(`implemented: ${stub.implemented}`);
+          trace.push('artifact: null');
+          trace.push(`publishEligible: ${stub.publish_eligible}`);
+        }
         addChatMessage(trace.join('\n'), 'thinking');
 
         if (route.reply) {
@@ -3430,32 +3485,13 @@
         } else if (route.clarification) {
           addChatMessage(route.clarification, 'assistant');
         } else if (result.stub_result) {
-          const stub = result.stub_result;
-          addChatMessage([
-            `✓ 已到达手机 SDK 占位工具：${stub.tool_id}`,
-            `SDK 后端：${stub.sdk_backend}`,
-            `绑定素材：${(stub.bound_asset_ids ?? []).join(', ')}`,
-            `dispatch：${stub.dispatch_status}`,
-            `implemented：${stub.implemented}`,
-            `artifact：null`,
-            `publishEligible：${stub.publish_eligible}`,
-          ].join('\n'), 'assistant');
+          addChatMessage(result.message || '路由验证完成；网页端未执行手机 SDK。', 'assistant');
         } else if (result.status === 'needs_assets') {
           addChatMessage(result.message || '请先选择素材。', 'assistant');
         } else {
           addChatMessage(`状态：${result.status ?? 'unknown'}`, 'assistant');
         }
 
-        state.conversationHistory.push({ role: 'user', text: query });
-        state.conversationHistory.push({
-          role: 'assistant',
-          text: result.stub_result
-            ? `stub:${result.stub_result.tool_id}`
-            : route.reply || route.clarification || result.status || '',
-        });
-        if (state.conversationHistory.length > 20) {
-          state.conversationHistory = state.conversationHistory.slice(-20);
-        }
       } catch (error) {
         removeChatLoading();
         addChatMessage(`请求失败：${error.message}`, 'assistant');

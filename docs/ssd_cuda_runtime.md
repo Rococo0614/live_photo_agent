@@ -42,6 +42,13 @@ Run with:
 scripts/run_web_cuda.sh
 ```
 
+After changing code or any `LPA_*` mapping, stop the existing uvicorn process
+and start it again with this script. A running process does not inherit updated
+environment variables; otherwise it may continue writing legacy
+`web_sessions.json`/`album_preprocess_index.jsonl` while a newly started process
+uses the isolated `production_*` files. Protocol v3 makes this stale-process
+condition visible in the browser and disables text submission.
+
 Run offline Live Photo semantic tagging separately (with the web server stopped):
 
 ```bash

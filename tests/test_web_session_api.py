@@ -89,6 +89,7 @@ def test_readiness_and_server_owned_session_state(tmp_path: Path, monkeypatch) -
 
     catalog = client.get("/api/v2/chat/mobile-tool-stubs")
     assert catalog.status_code == 200
+    assert catalog.json()["protocol_version"] == 3
     assert catalog.json()["execution_mode"] == "null_stub"
     assert catalog.json()["planner_dispatch_connected"] is True
     assert len(catalog.json()["tools"]) == 22
@@ -185,3 +186,72 @@ def test_no_asset_edit_retrieves_host_assets_before_stub_dispatch(
     assert persisted["selected_asset_ids"] == ["cat"]
     assert len(persisted["messages"]) == 2
     assert persisted["tool_events"][-1]["retrieval"]["matches"][0]["asset_id"] == "cat"
+
+
+def test_text_turn_commits_client_selection_message_and_audit_once(
+    tmp_path: Path, monkeypatch
+) -> None:
+    root = configure_library(tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        web_router,
+        "_TEXT_SERVICE",
+        TextInteractionService(planner=_RetrievalPlanner()),
+    )
+    client = TestClient(app)
+    created = client.post("/api/v2/sessions", json={"library_root": str(root)}).json()
+
+    response = client.post(
+        "/api/v2/chat/turn",
+        json={
+            "session_id": created["session_id"],
+            "text": "给这张素材加黑白滤镜",
+            "selected_asset_ids": ["cat"],
+            "expected_revision": 0,
+        },
+    )
+    assert response.status_code == 200
+    assert response.json()["session_revision"] == 1
+    persisted = client.get(f"/api/v2/sessions/{created['session_id']}").json()
+    assert persisted["revision"] == 1
+    assert persisted["source_asset_ids"] == ["cat"]
+    assert len(persisted["messages"]) == 2
+    assert len(persisted["tool_events"]) == 1
+    assert persisted["tool_events"][0]["client_selected_asset_ids"] == ["cat"]
+    assert "没有执行手机 SDK" in persisted["messages"][-1]["text"]
+
+
+class _FailingPlanner:
+    def route(self, query, media, history=None):
+        raise RuntimeError("planner exploded")
+
+
+def test_failed_text_turn_is_persisted_and_returns_new_revision(
+    tmp_path: Path, monkeypatch
+) -> None:
+    root = configure_library(tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        web_router,
+        "_TEXT_SERVICE",
+        TextInteractionService(planner=_FailingPlanner()),
+    )
+    client = TestClient(app)
+    created = client.post("/api/v2/sessions", json={"library_root": str(root)}).json()
+
+    response = client.post(
+        "/api/v2/chat/turn",
+        json={
+            "session_id": created["session_id"],
+            "text": "这轮会失败但必须留痕",
+            "selected_asset_ids": [],
+            "expected_revision": 0,
+        },
+    )
+    assert response.status_code == 503
+    assert response.json()["session_revision"] == 1
+    persisted = client.get(f"/api/v2/sessions/{created['session_id']}").json()
+    assert persisted["revision"] == 1
+    assert persisted["last_query"] == "这轮会失败但必须留痕"
+    assert persisted["last_error"] == "planner exploded"
+    assert persisted["tool_events"][-1]["status"] == "error"
+    assert persisted["tool_events"][-1]["error"]["kind"] == "runtime_unavailable"
+    assert [message["role"] for message in persisted["messages"]] == ["user", "assistant"]

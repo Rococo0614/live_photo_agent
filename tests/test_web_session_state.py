@@ -99,3 +99,29 @@ def test_text_turn_messages_and_audit_persist_together(tmp_path: Path) -> None:
     ]
     assert restored.tool_events[-1]["status"] == "reply"
     assert restored.last_query == "你好"
+
+
+def test_text_turn_with_unchanged_cast_keeps_layout_context(tmp_path: Path) -> None:
+    store = WebSessionStore(tmp_path / "sessions.json")
+    session = store.create(tmp_path / "library")
+    session = store.replace_assets(
+        session.session_id,
+        ["a"],
+        known_asset_ids={"a"},
+        expected_revision=0,
+    )
+    session = store.set_layout(
+        session.session_id,
+        {"items": [{"asset_id": "a"}]},
+        expected_revision=1,
+    )
+    session = store.record_text_turn(
+        session.session_id,
+        user_text="继续",
+        assistant_text="继续处理。",
+        event={"kind": "text_interaction_turn", "status": "reply"},
+        resolved_asset_ids=["a"],
+        expected_revision=2,
+    )
+    assert session.revision == 3
+    assert session.layout_context == {"items": [{"asset_id": "a"}]}

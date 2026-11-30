@@ -62,6 +62,8 @@ def test_live_photo_text_turn_reaches_null_stub_with_host_ids() -> None:
     )
     assert result.stub_result.artifact is None
     assert result.stub_result.publish_eligible is False
+    assert "没有生成或发布媒体" in result.message
+    assert not result.message.startswith("stub:")
 
 
 def test_dynamic_catalog_filters_family_media_and_arity() -> None:
