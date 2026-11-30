@@ -3306,8 +3306,9 @@
         const catalog = await toolsResponse.json();
         const readiness = await readinessResponse.json();
         const plannerReady = readiness.capabilities?.agent_chat === true;
-        els.chatSendBtn.disabled = !plannerReady;
-        els.chatRuntimeStatus.textContent = `${model.repo_id}@${model.revision.slice(0, 12)} · 桌面 ${model.desktop_format} · 手机 ${model.mobile_format} · 权重${model.downloaded ? '已下载' : '未下载'} · Planner ${plannerReady ? '可用' : readiness.components?.planner?.detail ?? '不可用'}`;
+        const dispatchReady = catalog.planner_dispatch_connected === true;
+        els.chatSendBtn.disabled = !(plannerReady && dispatchReady);
+        els.chatRuntimeStatus.textContent = `${model.repo_id}@${model.revision.slice(0, 12)} · 桌面 ${model.desktop_format} · 手机 ${model.mobile_format} · 权重${model.downloaded ? '已下载' : '未下载'} · Planner ${plannerReady ? '可用' : readiness.components?.planner?.detail ?? '不可用'} · 新 Router ${dispatchReady ? '已连接' : '待连接'}`;
         els.chatStubCatalog.innerHTML = (catalog.tools ?? []).map((tool) =>
           `<span class="chip" title="${escapeHtml(tool.sdk_backend)} · null stub">${escapeHtml(tool.tool_id)}</span>`
         ).join('');

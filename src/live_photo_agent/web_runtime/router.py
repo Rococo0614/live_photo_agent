@@ -163,6 +163,7 @@ def get_shared_chat_model() -> dict[str, object]:
 def list_mobile_sdk_tool_stubs() -> dict[str, object]:
     return {
         "execution_mode": "null_stub",
+        "planner_dispatch_connected": False,
         "artifact_contract": None,
         "tools": [spec.model_dump(mode="json") for spec in MOBILE_SDK_TOOL_STUBS],
         "model_tools": [model_tool_schema(spec) for spec in MOBILE_SDK_TOOL_STUBS],
